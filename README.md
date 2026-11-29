@@ -1,4 +1,4 @@
-# Manutenção Preventiva
+# Manutenções Preventivas - Diatosta
 
 Aplicação web para controlo de manutenções preventivas de equipamentos de uma fábrica.
 

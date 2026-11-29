@@ -1,5 +1,5 @@
 -- =====================================================================
--- Manutenção Preventiva: esquema do Supabase
+-- Manutenções Preventivas - Diatosta: esquema do Supabase
 -- Cole este ficheiro inteiro no SQL Editor do Supabase e clique em Run.
 -- É seguro executar mais do que uma vez.
 -- =====================================================================
