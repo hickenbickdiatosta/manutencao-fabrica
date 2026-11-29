@@ -68,8 +68,10 @@ function calcular() {
     e._rows = []; e._pior = "sem"; e._prox = null;
     (e.planos || []).forEach(p => {
       const dias = Number(p.dias) > 0 ? Number(p.dias) : 30;
-      const base = [p.ultima, p.inicio].find(v => DATA_RE.test(v || "")) || h;
-      const due = somar(base, dias), delta = diffDias(due, h);
+      // Com data da última execução: próxima = última + periodicidade.
+      // Sem data: a manutenção é para fazer já, vence no dia em que o plano foi criado.
+      const due = DATA_RE.test(p.ultima || "") ? somar(p.ultima, dias) : (DATA_RE.test(p.inicio || "") ? p.inicio : h);
+      const delta = diffDias(due, h);
       const st = delta < 0 ? "atrasada" : delta <= 7 ? "vencer" : "ok";
       const r = { e, p, dias, due, delta, st };
       e._rows.push(r); linhas.push(r);
@@ -414,7 +416,7 @@ function planoCampos(p, obrig) {
   return '<div class="fld"><label for="p-tarefa">Tarefa de manutenção' + (obrig ? "" : " (opcional)") + '</label><input id="p-tarefa" type="text" maxlength="200" value="' + esc(p.tarefa || "") + '" placeholder="Ex.: lubrificar rolamentos e verificar correias"></div>' +
     '<div class="row2"><div class="fld"><label for="p-per">Repetir</label><select id="p-per">' + sel + "</select></div>" +
     '<div class="fld" id="p-diasbox"' + (custom ? "" : " hidden") + '><label for="p-dias">A cada quantos dias</label><input id="p-dias" type="number" min="1" max="3650" inputmode="numeric" value="' + (custom ? p.dias : "") + '"></div></div>' +
-    '<div class="fld"><label for="p-ultima">Última vez que foi feita</label><input id="p-ultima" type="date" value="' + esc(p.ultima || "") + '" max="' + hoje() + '"><div class="dica">Em branco: a contagem começa hoje.</div></div>';
+    '<div class="fld"><label for="p-ultima">Última vez que foi feita</label><input id="p-ultima" type="date" value="' + esc(p.ultima || "") + '" max="' + hoje() + '"><div class="dica">Em branco: a manutenção fica para fazer já (vence hoje).</div></div>';
 }
 function lerPlano(obrig) {
   const tarefa = $("#p-tarefa").value.trim();
