@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Manutenção Preventiva</title>
+<meta name="description" content="Controlo de manutenções preventivas de equipamentos da fábrica.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="central" class="central" hidden></div>
+
+<div id="app" hidden>
+  <header class="top">
+    <div class="wrap bar">
+      <a class="brand" href="#painel">Manutenção Preventiva</a>
+      <nav class="tabs" aria-label="Secções">
+        <a href="#painel" data-tab="painel">Painel</a>
+        <a href="#equipamentos" data-tab="equipamentos">Equipamentos <span class="cnt" id="cnt-eq"></span></a>
+        <a href="#execucoes" data-tab="execucoes">Execuções</a>
+        <a href="#utilizadores" data-tab="utilizadores" id="tab-users" hidden>Utilizadores <span class="badge" id="badge-pend" hidden></span></a>
+      </nav>
+      <div class="userbox">
+        <div class="quem"><b id="u-nome"></b><span id="u-papel"></span></div>
+        <button class="btn sm" data-act="sair">Sair</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap main">
+    <div id="avisos"></div>
+    <div id="estado" class="estado" hidden></div>
+
+    <section id="v-painel" hidden aria-label="Painel">
+      <div class="tiles" id="tiles"></div>
+      <div class="grid2">
+        <div class="panel"><div class="panel-h"><h2>Atrasadas</h2><span class="muted" id="n-atr"></span></div><ul class="lista" id="l-atr"></ul><div id="mais-atr"></div></div>
+        <div class="panel"><div class="panel-h"><h2>Vencem em até 7 dias</h2><span class="muted" id="n-ven"></span></div><ul class="lista" id="l-ven"></ul></div>
+      </div>
+      <div class="panel"><div class="panel-h"><h2>Situação por setor</h2><span class="muted">planos de manutenção</span></div><div id="setores"></div></div>
+    </section>
+
+    <section id="v-equip" hidden aria-label="Equipamentos">
+      <div class="tools">
+        <div class="grow"><input id="busca" type="search" placeholder="Pesquisar por número, nome ou setor" aria-label="Pesquisar equipamento" autocomplete="off"></div>
+        <select id="f-setor" aria-label="Filtrar por setor"></select>
+        <select id="f-status" aria-label="Filtrar por situação">
+          <option value="">Todas as situações</option><option value="atrasada">Atrasada</option><option value="vencer">A vencer</option><option value="ok">Em dia</option><option value="sem">Sem plano</option>
+        </select>
+        <div class="tools-r">
+          <button class="btn pri" data-act="novo-eq">Adicionar</button>
+          <button class="btn" data-act="importar">Importar lista</button>
+          <button class="btn" data-act="lote">Plano em lote</button>
+        </div>
+      </div>
+      <div class="infol" id="info-eq"></div>
+      <div class="tw"><table>
+        <thead><tr><th>Nº</th><th>Equipamento</th><th class="hide-sm">Setor</th><th class="hide-sm">Planos</th><th>Próxima</th><th>Situação</th></tr></thead>
+        <tbody id="tb-eq"></tbody>
+      </table><div id="mais-eq"></div></div>
+    </section>
+
+    <section id="v-exec" hidden aria-label="Execuções">
+      <div class="tools">
+        <div class="infol grow" id="info-exec" style="margin:0"></div>
+        <div class="tools-r">
+          <button class="btn" data-act="exp-exec">Exportar execuções (CSV)</button>
+          <button class="btn" data-act="exp-sit">Exportar situação dos planos (CSV)</button>
+        </div>
+      </div>
+      <div class="tw"><table>
+        <thead><tr><th>Data</th><th>Nº</th><th>Equipamento</th><th class="hide-sm">Tarefa</th><th>Responsável</th><th class="hide-sm">Observações</th></tr></thead>
+        <tbody id="tb-exec"></tbody>
+      </table></div>
+    </section>
+
+    <section id="v-users" hidden aria-label="Utilizadores">
+      <div class="tools"><div class="infol grow" id="info-users" style="margin:0"></div></div>
+      <div class="tw"><table>
+        <thead><tr><th>Nome</th><th class="hide-sm">Email</th><th class="hide-sm">Registo</th><th>Estado</th><th>Ações</th></tr></thead>
+        <tbody id="tb-users"></tbody>
+      </table></div>
+    </section>
+  </main>
+</div>
+
+<div class="ov" id="modal" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="m-titulo" tabindex="-1"></div></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

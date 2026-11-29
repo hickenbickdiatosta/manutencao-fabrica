@@ -1,0 +1,773 @@
+(function () {
+"use strict";
+
+/* ====================== utilitários ====================== */
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = n => String(n).padStart(2, "0");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const lsGet = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const chunks = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
+const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/* ---------- datas (sempre texto AAAA-MM-DD, sem fuso) ---------- */
+const hoje = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+const utc = y => { const a = y.split("-").map(Number); return Date.UTC(a[0], a[1] - 1, a[2]); };
+const diffDias = (a, b) => Math.round((utc(a) - utc(b)) / 864e5);
+const somar = (y, n) => { const t = new Date(utc(y) + n * 864e5); return t.getUTCFullYear() + "-" + pad(t.getUTCMonth() + 1) + "-" + pad(t.getUTCDate()); };
+const br = y => DATA_RE.test(y || "") ? y.slice(8, 10) + "/" + y.slice(5, 7) + "/" + y.slice(0, 4) : "—";
+const brTs = ts => { const d = new Date(ts); return isNaN(d) ? "—" : pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + d.getFullYear(); };
+const rel = d => d < 0 ? (-d) + (d === -1 ? " dia" : " dias") + " de atraso" : d === 0 ? "vence hoje" : "em " + d + (d === 1 ? " dia" : " dias");
+const PERIODOS = [["Semanal", 7], ["Quinzenal", 15], ["Mensal", 30], ["Bimestral", 60], ["Trimestral", 90], ["Semestral", 180], ["Anual", 365]];
+const nomePeriodo = d => { const p = PERIODOS.find(x => x[1] === d); return p ? p[0] : "A cada " + d + " dias"; };
+const ST = { atrasada: { t: "Atrasada", c: "bad" }, vencer: { t: "A vencer", c: "warn" }, ok: { t: "Em dia", c: "ok" }, sem: { t: "Sem plano", c: "mute" } };
+const pill = s => '<span class="pill ' + ST[s].c + '">' + ST[s].t + "</span>";
+
+/* ====================== estado ====================== */
+const CFG = window.APP_CONFIG || {};
+const CFG_OK = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+let sb = null, user = null, perfil = null;
+let carregando = true, authView = "login", authMsg = null, reenviarEmail = "", erroGlobal = "", dadosOk = false;
+let equip = [], linhas = [], execs = [], execTotal = 0, ex30 = 0, usuarios = [], pendentes = 0;
+let modal = {}, ocupado = false, ultimoFoco = null, toastT = 0, setoresKey = "", execCarregando = false;
+const filtro = { q: "", setor: "", status: "", limite: 100 };
+const ABAS = ["painel", "equipamentos", "execucoes", "utilizadores"];
+
+/* ====================== mensagens de erro ====================== */
+function msgAuth(e) {
+  const m = String((e && e.message) || "").toLowerCase();
+  if (m.includes("invalid login")) return "Email ou senha incorretos.";
+  if (m.includes("not confirmed")) return "Ainda não confirmou o email. Abra a mensagem que lhe enviámos e clique no link.";
+  if (m.includes("rate limit") || (e && e.status === 429)) return "Demasiados pedidos seguidos. Aguarde alguns minutos e tente de novo.";
+  if (m.includes("same password") || m.includes("different from the old")) return "A nova senha tem de ser diferente da anterior.";
+  if (m.includes("password") && (m.includes("characters") || m.includes("weak") || m.includes("short"))) return "A senha é demasiado fraca. Use pelo menos 8 caracteres.";
+  if (m.includes("failed to fetch") || m.includes("network")) return "Sem ligação à internet. Tente de novo.";
+  return "Não foi possível concluir. Tente de novo.";
+}
+function msgDb(e) {
+  const c = e && e.code, m = String((e && e.message) || "").toLowerCase();
+  if (c === "23505") return "Já existe um equipamento com esse número.";
+  if (c === "42501" || m.includes("row-level security") || m.includes("permission denied")) return "Não tem permissão para esta operação.";
+  if (c === "PGRST301" || m.includes("jwt")) return "A sessão expirou. Saia e entre de novo.";
+  if (m.includes("failed to fetch") || m.includes("network")) return "Sem ligação à internet. Tente de novo.";
+  if (c === "P0002") return "Esse plano já não existe.";
+  return "Não foi possível guardar. Tente de novo.";
+}
+function toast(m) { const t = $("#toast"); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3800); }
+
+/* ====================== cálculo dos planos ====================== */
+function calcular() {
+  const h = hoje(), ORD = { atrasada: 0, vencer: 1, ok: 2 };
+  linhas = [];
+  equip.forEach(e => {
+    e._rows = []; e._pior = "sem"; e._prox = null;
+    (e.planos || []).forEach(p => {
+      const dias = Number(p.dias) > 0 ? Number(p.dias) : 30;
+      const base = [p.ultima, p.inicio].find(v => DATA_RE.test(v || "")) || h;
+      const due = somar(base, dias), delta = diffDias(due, h);
+      const st = delta < 0 ? "atrasada" : delta <= 7 ? "vencer" : "ok";
+      const r = { e, p, dias, due, delta, st };
+      e._rows.push(r); linhas.push(r);
+      if (e._pior === "sem" || ORD[st] < ORD[e._pior]) e._pior = st;
+      if (!e._prox || r.delta < e._prox.delta) e._prox = r;
+    });
+    e._busca = norm(e.numero + " " + e.nome + " " + (e.setor || ""));
+  });
+  equip.sort((a, b) => a.numero.localeCompare(b.numero, "pt", { numeric: true }));
+}
+
+/* ====================== acesso ao banco de dados ====================== */
+async function fetchAll(table, select, build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    let q = sb.from(table).select(select).order("id").range(from, from + 999);
+    if (build) q = build(q);
+    const { data, error } = await q;
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+async function carregarDados() {
+  try {
+    const [eq, pl] = await Promise.all([
+      fetchAll("equipamentos", "id,numero,nome,setor"),
+      fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio")
+    ]);
+    const m = new Map();
+    eq.forEach(e => { e.planos = []; m.set(e.id, e); });
+    pl.forEach(p => { const e = m.get(p.equipamento_id); if (e) e.planos.push(p); });
+    equip = eq; dadosOk = true; erroGlobal = "";
+    const r = await sb.from("execucoes").select("id", { count: "exact", head: true }).gte("data", somar(hoje(), -30));
+    ex30 = r.count || 0;
+  } catch (e) { erroGlobal = msgDb(e); }
+  calcular(); render();
+}
+async function carregarPendentes() {
+  if (!perfil || !perfil.is_admin) return;
+  const r = await sb.from("profiles").select("id", { count: "exact", head: true }).eq("status", "pendente");
+  if (!r.error) { pendentes = r.count || 0; atualizarBadge(); }
+}
+function atualizarBadge() {
+  const b = $("#badge-pend");
+  b.textContent = pendentes; b.hidden = !pendentes;
+}
+async function carregarExec() {
+  if (execCarregando) return;
+  execCarregando = true;
+  const r = await sb.from("execucoes").select("id,data,tarefa,por,obs,equipamento_id,equipamentos(numero,nome)", { count: "exact" })
+    .order("data", { ascending: false }).order("criado_em", { ascending: false }).limit(150);
+  execCarregando = false;
+  if (r.error) { toast(msgDb(r.error)); return; }
+  execs = r.data; execTotal = r.count || r.data.length;
+  if (rota() === "execucoes") renderExec();
+}
+async function carregarUsuarios() {
+  const r = await sb.from("profiles").select("id,email,nome,status,is_admin,criado_em").order("criado_em", { ascending: false });
+  if (r.error) { toast(msgDb(r.error)); return; }
+  const ord = { pendente: 0, aprovado: 1, recusado: 2 };
+  usuarios = r.data.sort((a, b) => ord[a.status] - ord[b.status]);
+  pendentes = usuarios.filter(u => u.status === "pendente").length; atualizarBadge();
+  if (rota() === "utilizadores") renderUsers();
+}
+async function carregarPerfil() {
+  const r = await sb.from("profiles").select("id,email,nome,status,is_admin").eq("id", user.id).maybeSingle();
+  perfil = r.error ? null : r.data;
+  if (r.error) erroGlobal = msgDb(r.error);
+}
+
+/* ====================== autenticação ====================== */
+async function onAuth(ev, session) {
+  if (ev === "PASSWORD_RECOVERY") { user = session ? session.user : null; authView = "reset"; carregando = false; render(); return; }
+  if (ev === "SIGNED_OUT" || !session) {
+    user = null; perfil = null; equip = []; dadosOk = false; carregando = false;
+    if (authView !== "enviado" && authView !== "esqueci" && authView !== "registo") authView = "login";
+    render(); return;
+  }
+  if (authView === "reset") { user = session.user; return; }
+  if (perfil && user && user.id === session.user.id && ev !== "USER_UPDATED") return;
+  user = session.user;
+  await entrar();
+}
+async function entrar() {
+  carregando = true; render();
+  await carregarPerfil();
+  carregando = false;
+  if (perfil && perfil.status === "aprovado") {
+    render();
+    await carregarDados();
+    carregarPendentes();
+    if (rota() === "execucoes") carregarExec();
+    if (rota() === "utilizadores" && perfil.is_admin) carregarUsuarios();
+  } else render();
+}
+function redirecionamento() { return location.origin + location.pathname; }
+
+async function fazerLogin(email, senha) {
+  const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+  if (error) {
+    reenviarEmail = String(error.message || "").toLowerCase().includes("not confirmed") ? email : "";
+    authMsg = { t: "bad", m: msgAuth(error) }; render();
+  } else authMsg = null;
+}
+async function fazerRegisto(nome, email, senha) {
+  const { error } = await sb.auth.signUp({ email, password: senha, options: { data: { nome }, emailRedirectTo: redirecionamento() } });
+  if (error) { authMsg = { t: "bad", m: msgAuth(error) }; render(); return; }
+  authView = "enviado"; authMsg = { t: "ok", m: email }; render();
+}
+async function pedirRecuperacao(email) {
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirecionamento() });
+  if (error && ((error.status === 429) || String(error.message).toLowerCase().includes("rate"))) { authMsg = { t: "bad", m: msgAuth(error) }; render(); return; }
+  authView = "login";
+  authMsg = { t: "ok", m: "Se existir uma conta com esse email, enviámos um link para definir uma nova senha. Verifique também a pasta de spam." }; render();
+}
+async function definirNovaSenha(senha) {
+  const { error } = await sb.auth.updateUser({ password: senha });
+  if (error) { authMsg = { t: "bad", m: msgAuth(error) }; render(); return; }
+  authView = "login"; authMsg = { t: "ok", m: "Senha alterada com sucesso." };
+  perfil = null;
+  const { data } = await sb.auth.getSession();
+  if (data.session) { user = data.session.user; await entrar(); } else render();
+}
+
+/* ====================== ecrãs centrais ====================== */
+function central(html) {
+  $("#app").hidden = true;
+  const c = $("#central"); c.hidden = false; c.innerHTML = '<div class="card">' + html + "</div>";
+}
+function msgHtml() { return authMsg && authView !== "enviado" ? '<div class="msg ' + esc(authMsg.t) + '" role="alert">' + esc(authMsg.m) + "</div>" : ""; }
+function telaAuth() {
+  const marca = '<div class="marca">Manutenção Preventiva</div>';
+  if (authView === "registo") return marca + "<h1>Criar conta</h1><p>Depois de confirmar o email, o administrador tem de aprovar a conta antes de a poder usar.</p>" + msgHtml() +
+    '<form id="f-registo" novalidate><div class="fld"><label for="a-nome">Nome</label><input id="a-nome" type="text" maxlength="80" autocomplete="name" required></div>' +
+    '<div class="fld"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required></div>' +
+    '<div class="fld"><label for="a-senha">Senha</label><input id="a-senha" type="password" minlength="8" autocomplete="new-password" required><div class="dica">Pelo menos 8 caracteres.</div></div>' +
+    '<div class="fld"><label for="a-senha2">Repetir a senha</label><input id="a-senha2" type="password" autocomplete="new-password" required></div>' +
+    '<div class="erro" id="a-erro" role="alert"></div><button class="btn pri full" type="submit">Criar conta</button></form>' +
+    '<div class="links"><button class="link" data-auth="login">Já tenho conta</button></div>';
+  if (authView === "enviado") return marca + "<h1>Confirme o seu email</h1>" +
+    '<div class="msg ok">Enviámos uma mensagem para <b>' + esc(authMsg ? authMsg.m : "") + "</b>.</div>" +
+    "<p>Clique no link dessa mensagem para confirmar o email. Depois o administrador tem de aprovar a conta; só então poderá entrar. Verifique também a pasta de spam.</p>" +
+    '<div class="links"><button class="link" data-auth="login">Voltar para entrar</button></div>';
+  if (authView === "esqueci") return marca + "<h1>Recuperar senha</h1><p>Indique o email da conta. Enviamos um link para definir uma nova senha.</p>" + msgHtml() +
+    '<form id="f-esqueci" novalidate><div class="fld"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required></div>' +
+    '<div class="erro" id="a-erro" role="alert"></div><button class="btn pri full" type="submit">Enviar link</button></form>' +
+    '<div class="links"><button class="link" data-auth="login">Voltar para entrar</button></div>';
+  if (authView === "reset") return marca + "<h1>Nova senha</h1><p>Escolha a nova senha da sua conta.</p>" + msgHtml() +
+    '<form id="f-reset" novalidate><div class="fld"><label for="a-senha">Nova senha</label><input id="a-senha" type="password" minlength="8" autocomplete="new-password" required><div class="dica">Pelo menos 8 caracteres.</div></div>' +
+    '<div class="fld"><label for="a-senha2">Repetir a nova senha</label><input id="a-senha2" type="password" autocomplete="new-password" required></div>' +
+    '<div class="erro" id="a-erro" role="alert"></div><button class="btn pri full" type="submit">Guardar senha</button></form>';
+  return marca + "<h1>Entrar</h1><p>Use o email e a senha da sua conta.</p>" + msgHtml() +
+    (reenviarEmail ? '<div class="acoes" style="margin:-6px 0 12px;justify-content:flex-start"><button class="btn sm" data-auth="reenviar">Reenviar email de confirmação</button></div>' : "") +
+    '<form id="f-login" novalidate><div class="fld"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required></div>' +
+    '<div class="fld"><label for="a-senha">Senha</label><input id="a-senha" type="password" autocomplete="current-password" required></div>' +
+    '<div class="erro" id="a-erro" role="alert"></div><button class="btn pri full" type="submit">Entrar</button></form>' +
+    '<div class="links"><button class="link" data-auth="registo">Criar conta</button><button class="link" data-auth="esqueci">Esqueci a senha</button></div>';
+}
+function telaPendente() {
+  const marca = '<div class="marca">Manutenção Preventiva</div>';
+  if (perfil.status === "recusado") return marca + "<h1>Acesso não autorizado</h1><p>O administrador não aprovou esta conta. Fale com ele se achar que foi engano.</p>" +
+    '<div class="acoes" style="justify-content:flex-start"><button class="btn" data-act="sair">Sair</button></div>';
+  return marca + "<h1>A aguardar aprovação</h1>" +
+    '<div class="msg warn">A sua conta (' + esc(perfil.email) + ") foi criada e o email está confirmado.</div>" +
+    "<p>O administrador ainda tem de aprovar o acesso. Quando isso acontecer, carregue em “Verificar de novo”.</p>" +
+    '<div class="acoes" style="justify-content:flex-start"><button class="btn pri" data-act="verificar">Verificar de novo</button><button class="btn" data-act="sair">Sair</button></div>';
+}
+
+/* ====================== renderização geral ====================== */
+function rota() { const a = (location.hash || "").slice(1); return ABAS.includes(a) ? a : "painel"; }
+function render() {
+  if (!CFG_OK) {
+    return central('<div class="marca">Manutenção Preventiva</div><h1>Falta configurar</h1><p>Preencha <b>SUPABASE_URL</b> e <b>SUPABASE_ANON_KEY</b> no ficheiro <b>config.js</b> e publique de novo.</p>');
+  }
+  if (carregando) return central('<div class="marca">Manutenção Preventiva</div><h1>A carregar…</h1>');
+  if (authView === "reset") return central(telaAuth());
+  if (!user) return central(telaAuth());
+  if (!perfil) return central('<div class="marca">Manutenção Preventiva</div><h1>Não foi possível abrir a conta</h1><p>' + esc(erroGlobal || "O perfil desta conta não foi encontrado.") + '</p><div class="acoes" style="justify-content:flex-start"><button class="btn pri" data-act="verificar">Tentar de novo</button><button class="btn" data-act="sair">Sair</button></div>');
+  if (perfil.status !== "aprovado") return central(telaPendente());
+  $("#central").hidden = true; $("#app").hidden = false;
+  renderApp();
+}
+function renderApp() {
+  const admin = !!perfil.is_admin;
+  $("#u-nome").textContent = perfil.nome || perfil.email;
+  $("#u-papel").textContent = admin ? "Administrador" : "Utilizador";
+  $("#tab-users").hidden = !admin;
+  $("#cnt-eq").textContent = equip.length || "";
+  let aba = rota(); if (aba === "utilizadores" && !admin) aba = "painel";
+  document.querySelectorAll("[data-tab]").forEach(a => { if (a.dataset.tab === aba) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  $("#avisos").innerHTML = erroGlobal ? '<div class="aviso bad" role="alert">' + esc(erroGlobal) + "</div>" : "";
+  const box = $("#estado");
+  const semDados = !dadosOk || (!equip.length && aba !== "utilizadores");
+  if (semDados) {
+    ["painel", "equip", "exec", "users"].forEach(v => { $("#v-" + v).hidden = true; });
+    box.hidden = false;
+    box.innerHTML = !dadosOk ? "<h2>A carregar equipamentos…</h2><p>A obter os dados da fábrica.</p>" :
+      '<h2>Nenhum equipamento registado</h2><p>Importe a lista com número e nome de cada equipamento, ou adicione um por vez. Depois defina os planos de manutenção.</p><div class="acoes"><button class="btn pri" data-act="importar">Importar lista</button><button class="btn" data-act="novo-eq">Adicionar equipamento</button></div>';
+  } else {
+    box.hidden = true;
+    $("#v-painel").hidden = aba !== "painel"; $("#v-equip").hidden = aba !== "equipamentos";
+    $("#v-exec").hidden = aba !== "execucoes"; $("#v-users").hidden = aba !== "utilizadores";
+    if (aba === "painel") renderPainel(); else if (aba === "equipamentos") renderEquip();
+    else if (aba === "execucoes") renderExec(); else renderUsers();
+  }
+  if (modal.tipo === "detalhe") renderDetalhe();
+}
+function aoMudarRota() {
+  if (!perfil || perfil.status !== "aprovado") return;
+  const a = rota();
+  render();
+  if (a === "execucoes") carregarExec();
+  if (a === "utilizadores" && perfil.is_admin) carregarUsuarios();
+}
+
+/* ---------- painel ---------- */
+function itemHtml(r) {
+  const c = ST[r.st].c;
+  return '<li class="item"><button class="link mono" data-act="abrir-eq" data-id="' + esc(r.e.id) + '">' + esc(r.e.numero) + "</button>" +
+    '<div><div class="it-nome">' + esc(r.e.nome) + '</div><div class="it-tarefa">' + esc(r.p.tarefa) + "</div></div>" +
+    '<div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
+    '<button class="btn sm" data-act="reg" data-eq="' + esc(r.e.id) + '" data-plano="' + esc(r.p.id) + '">Registar</button></div></li>';
+}
+function renderPainel() {
+  const c = { atrasada: 0, vencer: 0, ok: 0 }, total = linhas.length;
+  linhas.forEach(r => { c[r.st]++; });
+  const pct = total ? Math.round((c.ok + c.vencer) / total * 100) : null, sem = equip.filter(e => !e._rows.length).length;
+  const tile = (lab, num, cls, sub, st) => '<button class="tile" data-act="ir-status" data-st="' + st + '"><div class="lab"><i class="sw ' + cls + '"></i>' + lab + '</div><div class="num ' + cls + '">' + num + '</div><div class="sub">' + sub + "</div></button>";
+  $("#tiles").innerHTML =
+    tile("Atrasadas", c.atrasada, "bad", "planos fora do prazo", "atrasada") +
+    tile("A vencer", c.vencer, "warn", "nos próximos 7 dias", "vencer") +
+    tile("Em dia", c.ok, "ok", "de " + total + " planos ativos", "ok") +
+    '<div class="tile"><div class="lab">Cumprimento</div><div class="num">' + (pct == null ? "—" : pct + "%") + '</div><div class="sub">planos sem atraso · ' + ex30 + (ex30 === 1 ? " execução" : " execuções") + " em 30 dias" + (sem ? " · " + sem + " equip. sem plano" : "") + '</div><div class="meter"><i style="width:' + (pct || 0) + '%"></i></div></div>';
+  const atr = linhas.filter(r => r.st === "atrasada").sort((a, b) => a.delta - b.delta);
+  const ven = linhas.filter(r => r.st === "vencer").sort((a, b) => a.delta - b.delta);
+  $("#n-atr").textContent = atr.length ? atr.length + " no total" : "";
+  $("#n-ven").textContent = ven.length ? ven.length + " no total" : "";
+  $("#l-atr").innerHTML = atr.length ? atr.slice(0, 10).map(itemHtml).join("") : '<li class="vazio-s">Nenhuma manutenção atrasada.</li>';
+  $("#mais-atr").innerHTML = atr.length > 10 ? '<div class="mais"><button class="btn sm" data-act="ir-status" data-st="atrasada">Ver as ' + atr.length + " atrasadas</button></div>" : "";
+  $("#l-ven").innerHTML = ven.length ? ven.slice(0, 10).map(itemHtml).join("") : '<li class="vazio-s">Nada vence nos próximos 7 dias.</li>';
+  const m = {};
+  linhas.forEach(r => { const s = r.e.setor || ""; const o = m[s] || (m[s] = { s, atrasada: 0, vencer: 0, ok: 0, t: 0 }); o[r.st]++; o.t++; });
+  const L = Object.values(m).sort((a, b) => b.atrasada - a.atrasada || b.vencer - a.vencer || b.t - a.t || a.s.localeCompare(b.s, "pt"));
+  if (!L.length) { $("#setores").innerHTML = '<div class="vazio-s">Crie planos de manutenção para ver a situação por setor.</div>'; return; }
+  $("#setores").innerHTML = L.slice(0, 12).map(o => {
+    const w = n => (n / o.t * 100).toFixed(2);
+    return '<button class="setor" data-act="ir-setor" data-setor="' + esc(o.s || "__sem") + '"><div class="s-top"><span class="s-nome">' + esc(o.s || "Sem setor") + '</span><span class="s-n">' + o.atrasada + " atrasadas · " + o.vencer + " a vencer · " + o.ok + " em dia</span></div>" +
+      '<div class="sbar" role="img" aria-label="' + o.atrasada + " atrasadas, " + o.vencer + " a vencer, " + o.ok + ' em dia"><i class="b" style="width:' + w(o.atrasada) + '%"></i><i class="w2" style="width:' + w(o.vencer) + '%"></i><i class="o" style="width:' + w(o.ok) + '%"></i></div></button>';
+  }).join("") + (L.length > 12 ? '<div class="vazio-s">+ ' + (L.length - 12) + " setores com menos pendências</div>" : "");
+}
+
+/* ---------- equipamentos ---------- */
+function listaFiltrada() {
+  const q = norm(filtro.q);
+  return equip.filter(e => {
+    if (filtro.setor === "__sem") { if (e.setor) return false; } else if (filtro.setor && (e.setor || "") !== filtro.setor) return false;
+    if (filtro.status && e._pior !== filtro.status) return false;
+    return !q || e._busca.includes(q);
+  });
+}
+function descFiltro() {
+  const p = [];
+  if (filtro.q) p.push('pesquisa "' + filtro.q + '"');
+  if (filtro.setor) p.push(filtro.setor === "__sem" ? "sem setor" : "setor " + filtro.setor);
+  if (filtro.status) p.push("situação " + ST[filtro.status].t.toLowerCase());
+  return p.length ? p.join(", ") : "todos os equipamentos";
+}
+function setores() {
+  const m = {}; let sem = false;
+  equip.forEach(e => { if (e.setor) m[e.setor] = 1; else sem = true; });
+  return { lista: Object.keys(m).sort((a, b) => a.localeCompare(b, "pt")), sem };
+}
+function renderEquip() {
+  const s = setores(), key = s.lista.join("|") + (s.sem ? "|~" : "");
+  if (key !== setoresKey) {
+    setoresKey = key;
+    $("#f-setor").innerHTML = '<option value="">Todos os setores</option>' + s.lista.map(x => '<option value="' + esc(x) + '">' + esc(x) + "</option>").join("") + (s.sem ? '<option value="__sem">(sem setor)</option>' : "");
+    $("#f-setor").value = filtro.setor;
+  }
+  const L = listaFiltrada(), vis = L.slice(0, filtro.limite);
+  $("#info-eq").textContent = L.length === equip.length ? equip.length + " equipamentos" : "A mostrar " + L.length + " de " + equip.length + " equipamentos";
+  $("#tb-eq").innerHTML = vis.length ? vis.map(e => {
+    const pr = e._prox, np = e._rows.length;
+    return '<tr data-act="abrir-eq" data-id="' + esc(e.id) + '"><td><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + esc(e.numero) + "</button></td>" +
+      "<td>" + esc(e.nome) + '</td><td class="hide-sm">' + esc(e.setor || "—") + '</td><td class="hide-sm">' + (np ? np + (np === 1 ? " plano" : " planos") : "—") + "</td>" +
+      "<td>" + (pr ? br(pr.due) + "<small>" + rel(pr.delta) + "</small>" : "—") + "</td><td>" + pill(e._pior) + "</td></tr>";
+  }).join("") : '<tr><td colspan="6" class="vazio-s">Nenhum equipamento encontrado com esses filtros.</td></tr>';
+  $("#mais-eq").innerHTML = L.length > vis.length ? '<div class="mais"><button class="btn" data-act="mais">Mostrar mais (' + (L.length - vis.length) + ")</button></div>" : "";
+}
+
+/* ---------- execuções ---------- */
+function renderExec() {
+  $("#info-exec").textContent = execs.length ? (execTotal > execs.length ? "Últimas " + execs.length + " de " + execTotal + " execuções" : execTotal + (execTotal === 1 ? " execução registada" : " execuções registadas")) : "Nenhuma execução registada ainda.";
+  $("#tb-exec").innerHTML = execs.length ? execs.map(x => {
+    const e = x.equipamentos || {};
+    return '<tr><td class="mono">' + br(x.data) + '</td><td><button class="link mono" data-act="abrir-eq" data-id="' + esc(x.equipamento_id) + '">' + esc(e.numero || "—") + "</button></td><td>" + esc(e.nome || "") + '</td><td class="hide-sm">' + esc(x.tarefa) + "</td><td>" + esc(x.por) + '</td><td class="hide-sm">' + esc(x.obs || "") + "</td></tr>";
+  }).join("") : '<tr><td colspan="6" class="vazio-s">Quando alguém registar uma manutenção, ela aparece aqui.</td></tr>';
+}
+
+/* ---------- utilizadores (admin) ---------- */
+const PILL_U = { pendente: "warn", aprovado: "ok", recusado: "bad" };
+function renderUsers() {
+  $("#info-users").textContent = usuarios.length ? usuarios.length + (usuarios.length === 1 ? " conta" : " contas") + (pendentes ? " · " + pendentes + " a aguardar aprovação" : "") : "A carregar contas…";
+  $("#tb-users").innerHTML = usuarios.length ? usuarios.map(u => {
+    const eu = u.id === perfil.id, a = [];
+    if (u.status === "pendente") a.push(btnU("aprovar", u, "Aprovar", "pri"), btnU("recusar", u, "Recusar", "danger"));
+    if (u.status === "aprovado" && !eu) a.push(btnU(u.is_admin ? "tirar-admin" : "fazer-admin", u, u.is_admin ? "Retirar admin" : "Tornar admin", ""), btnU("revogar", u, "Revogar acesso", "danger"));
+    if (u.status === "recusado") a.push(btnU("aprovar", u, "Aprovar", ""));
+    return "<tr><td>" + esc(u.nome || "—") + (u.is_admin ? " <small>Administrador</small>" : "") + (eu ? " <small>(você)</small>" : "") + '</td><td class="hide-sm">' + esc(u.email) + '</td><td class="hide-sm">' + brTs(u.criado_em) + '</td><td><span class="pill ' + PILL_U[u.status] + '">' + esc(u.status === "pendente" ? "Pendente" : u.status === "aprovado" ? "Aprovada" : "Recusada") + '</span></td><td><div class="linha-acoes">' + a.join("") + "</div></td></tr>";
+  }).join("") : '<tr><td colspan="5" class="vazio-s">Sem contas para mostrar.</td></tr>';
+}
+const btnU = (acao, u, rot, cls) => '<button class="btn sm ' + cls + '" data-act="u-' + acao + '" data-id="' + esc(u.id) + '">' + rot + "</button>";
+async function mudarUsuario(id, campos, okMsg) {
+  const r = await sb.from("profiles").update(campos).eq("id", id);
+  if (r.error) { toast(msgDb(r.error)); return; }
+  toast(okMsg); carregarUsuarios();
+}
+
+/* ====================== janela modal ====================== */
+function abrir(html, opts) {
+  if (!modal.aberto) ultimoFoco = document.activeElement;
+  modal = Object.assign({ aberto: true }, opts || {});
+  $("#sheet").innerHTML = html; $("#modal").hidden = false; document.body.style.overflow = "hidden";
+  const f = $("#sheet [autofocus]") || $("#sheet input:not([readonly]):not([type=file]):not([type=checkbox]),#sheet textarea");
+  (f || $("#sheet")).focus();
+}
+function fechar() {
+  if (ocupado) return;
+  modal = {}; $("#modal").hidden = true; $("#sheet").innerHTML = ""; document.body.style.overflow = "";
+  if (ultimoFoco && document.contains(ultimoFoco) && ultimoFoco.focus) ultimoFoco.focus();
+}
+function voltar() { if (modal.origem && modal.origem.tipo === "detalhe") modalDetalhe(modal.origem.id); else fechar(); }
+const acoesForm = rot => '<div class="erro" id="f-erro" role="alert"></div><div class="acoes"><button type="button" class="btn" data-act="voltar">Cancelar</button><button type="submit" class="btn pri">' + rot + "</button></div>";
+const equipPorId = id => equip.find(x => x.id === id);
+
+function planoCampos(p, obrig) {
+  p = p || {};
+  const custom = p.dias && !PERIODOS.some(x => x[1] === p.dias);
+  const sel = PERIODOS.map(x => '<option value="' + x[1] + '"' + (!custom && (p.dias || 30) === x[1] ? " selected" : "") + ">" + x[0] + " (" + x[1] + " dias)</option>").join("") + '<option value="x"' + (custom ? " selected" : "") + ">Outro número de dias…</option>";
+  return '<div class="fld"><label for="p-tarefa">Tarefa de manutenção' + (obrig ? "" : " (opcional)") + '</label><input id="p-tarefa" type="text" maxlength="200" value="' + esc(p.tarefa || "") + '" placeholder="Ex.: lubrificar rolamentos e verificar correias"></div>' +
+    '<div class="row2"><div class="fld"><label for="p-per">Repetir</label><select id="p-per">' + sel + "</select></div>" +
+    '<div class="fld" id="p-diasbox"' + (custom ? "" : " hidden") + '><label for="p-dias">A cada quantos dias</label><input id="p-dias" type="number" min="1" max="3650" inputmode="numeric" value="' + (custom ? p.dias : "") + '"></div></div>' +
+    '<div class="fld"><label for="p-ultima">Última vez que foi feita</label><input id="p-ultima" type="date" value="' + esc(p.ultima || "") + '" max="' + hoje() + '"><div class="dica">Em branco: a contagem começa hoje.</div></div>';
+}
+function lerPlano(obrig) {
+  const tarefa = $("#p-tarefa").value.trim();
+  if (!tarefa) return obrig ? { erro: "Descreva a tarefa de manutenção." } : { plano: null };
+  const per = $("#p-per").value, dias = per === "x" ? parseInt($("#p-dias").value, 10) : parseInt(per, 10);
+  if (!(dias >= 1 && dias <= 3650)) return { erro: "Indique um intervalo entre 1 e 3650 dias." };
+  const ultima = $("#p-ultima").value || null;
+  if (ultima && (!DATA_RE.test(ultima) || ultima > hoje())) return { erro: "A data da última execução não pode ser no futuro." };
+  return { plano: { tarefa, dias, ultima } };
+}
+
+/* ---------- detalhe do equipamento ---------- */
+function modalDetalhe(id) { abrir('<div id="det"></div>', { tipo: "detalhe", id, hist: null }); renderDetalhe(); carregarHistorico(id); }
+async function carregarHistorico(id) {
+  const r = await sb.from("execucoes").select("id,data,tarefa,por,obs").eq("equipamento_id", id).order("data", { ascending: false }).order("criado_em", { ascending: false }).limit(30);
+  if (modal.tipo === "detalhe" && modal.id === id) { modal.hist = r.error ? [] : r.data; renderDetalhe(); }
+}
+function renderDetalhe() {
+  const e = equipPorId(modal.id), box = $("#det"); if (!box) return;
+  if (!e) { box.innerHTML = '<header class="mh"><h2 id="m-titulo">Equipamento não encontrado</h2></header><p class="muted">Pode ter sido apagado por outra pessoa.</p><div class="acoes"><button class="btn" data-act="fechar">Fechar</button></div>'; return; }
+  const planos = e._rows.length ? e._rows.map(r => {
+    const c = ST[r.st].c;
+    return '<li class="plano"><div><div class="pl-t">' + esc(r.p.tarefa) + '</div><div class="pl-s">' + esc(nomePeriodo(r.dias)) + " · última: " + br(r.p.ultima) + " · próxima: " + br(r.due) + "</div></div>" +
+      '<div class="pl-st">' + pill(r.st) + '<span class="c-' + c + '">' + rel(r.delta) + "</span></div>" +
+      '<div class="pl-ac"><button class="btn pri sm" data-act="reg" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '" data-volta="1">Registar execução</button>' +
+      '<button class="btn sm" data-act="editar-plano" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '">Editar</button>' +
+      '<button class="btn sm danger" data-act="excluir-plano" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '">Remover</button></div></li>';
+  }).join("") : '<li class="vazio-s">Este equipamento ainda não tem plano de manutenção.</li>';
+  const h = modal.hist;
+  const hist = h == null ? '<li class="vazio-s">A carregar…</li>' : h.length ? h.map(x => '<li><span class="mono">' + br(x.data) + "</span> · <b>" + esc(x.tarefa) + "</b> · " + esc(x.por) + (x.obs ? '<div class="obs">' + esc(x.obs) + "</div>" : "") + "</li>").join("") : '<li class="vazio-s">Nenhuma execução registada.</li>';
+  box.innerHTML = '<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">' + esc(e.nome) + '</h2><div class="muted">' + esc(e.setor || "Sem setor") + '</div></div><button class="btn sm" data-act="fechar">Fechar</button></header>' +
+    '<div class="mbar"><button class="btn sm" data-act="editar-eq" data-id="' + esc(e.id) + '">Editar dados</button><button class="btn sm" data-act="novo-plano" data-eq="' + esc(e.id) + '">Adicionar plano</button></div>' +
+    '<h3>Planos de manutenção</h3><ul class="lista">' + planos + "</ul><h3>Histórico" + (h && h.length >= 30 ? " (30 mais recentes)" : "") + '</h3><ul class="hist">' + hist + "</ul>" +
+    (perfil.is_admin ? '<div class="rodape"><button class="btn sm danger" data-act="excluir-eq" data-id="' + esc(e.id) + '">Apagar equipamento</button></div>' : "");
+}
+function modalRegisto(eqId, planoId, volta) {
+  const e = equipPorId(eqId), p = e && e._rows.find(r => r.p.id === planoId);
+  if (!p) { toast("Esse plano já não existe."); return; }
+  abrir('<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">Registar manutenção</h2><div class="muted">' + esc(e.nome) + "</div></div></header>" +
+    '<form id="f-reg" data-eq="' + esc(eqId) + '" data-plano="' + esc(planoId) + '" autocomplete="off"><div class="fld"><label>Tarefa</label><div>' + esc(p.p.tarefa) + "</div></div>" +
+    '<div class="fld"><label for="r-data">Data da execução</label><input id="r-data" type="date" required value="' + hoje() + '" max="' + hoje() + '"><div class="dica">Será registada em nome de ' + esc(perfil.nome || perfil.email) + ".</div></div>" +
+    '<div class="fld"><label for="r-obs">Observações (opcional)</label><textarea id="r-obs" rows="3" maxlength="600" style="font-family:var(--f-body);font-size:16px" placeholder="Peças trocadas, problemas encontrados…"></textarea></div>' +
+    acoesForm("Registar") + "</form>", { tipo: "reg", origem: volta ? { tipo: "detalhe", id: eqId } : null });
+  $("#r-obs").focus();
+}
+function modalEquip(id) {
+  const e = id ? equipPorId(id) : null, s = setores();
+  abrir('<header class="mh"><h2 id="m-titulo">' + (e ? "Editar equipamento" : "Novo equipamento") + '</h2></header><form id="f-equip" data-id="' + esc(id || "") + '" autocomplete="off">' +
+    '<div class="row2"><div class="fld"><label for="e-num">Número (TAG)</label><input id="e-num" type="text" required maxlength="60" value="' + esc(e ? e.numero : "") + '"' + (e ? " readonly" : " autofocus") + ">" + (e ? '<div class="dica">O número identifica o equipamento e não pode ser alterado.</div>' : "") + "</div>" +
+    '<div class="fld"><label for="e-setor">Setor</label><input id="e-setor" type="text" maxlength="80" list="dl-setor" value="' + esc(e ? e.setor || "" : "") + '"><datalist id="dl-setor">' + s.lista.map(x => '<option value="' + esc(x) + '">').join("") + "</datalist></div></div>" +
+    '<div class="fld"><label for="e-nome">Nome do equipamento</label><input id="e-nome" type="text" required maxlength="200" value="' + esc(e ? e.nome : "") + '"></div>' +
+    (e ? "" : "<h3>Primeiro plano de manutenção</h3>" + planoCampos(null, false)) + acoesForm("Guardar") + "</form>", { tipo: "equip", origem: e ? { tipo: "detalhe", id } : null });
+}
+function modalPlano(eqId, planoId) {
+  const e = equipPorId(eqId), r = e && planoId ? e._rows.find(x => x.p.id === planoId) : null;
+  if (!e) return;
+  abrir('<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">' + (r ? "Editar plano" : "Novo plano") + '</h2></div></header><form id="f-plano" data-eq="' + esc(eqId) + '" data-plano="' + esc(planoId || "") + '" autocomplete="off">' + planoCampos(r ? r.p : null, true) + acoesForm("Guardar") + "</form>", { tipo: "plano", origem: { tipo: "detalhe", id: eqId } });
+  $("#p-tarefa").focus();
+}
+
+/* ---------- operações em lote ---------- */
+const telaProgresso = t => '<header class="mh"><h2 id="m-titulo">' + t + '</h2></header><div class="prog"><i id="pg-bar"></i></div><p id="pg-txt" class="muted">A preparar…</p><div id="pg-fim"></div>';
+function atualizaProg(n, t) { const b = $("#pg-bar"), x = $("#pg-txt"); if (b) b.style.width = (t ? n / t * 100 : 0) + "%"; if (x) x.textContent = n + " de " + t; }
+function fimLote(msg) {
+  ocupado = false;
+  const f = $("#pg-fim"); if (f) f.innerHTML = "<p>" + esc(msg) + '</p><div class="acoes"><button class="btn pri" data-act="fechar">Fechar</button></div>';
+}
+function dividir(linha, sep) {
+  const out = []; let cur = "", q = false;
+  for (let i = 0; i < linha.length; i++) {
+    const ch = linha[i];
+    if (q) { if (ch === '"') { if (linha[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"' && cur === "") q = true;
+    else if (ch === sep) { out.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur.trim()); return out;
+}
+function lerLista(txt) {
+  const ls = txt.replace(/\r/g, "").split("\n").filter(l => l.trim());
+  const res = { itens: [], ignoradas: 0, repetidos: 0 }; if (!ls.length) return res;
+  const a = ls[0], cont = { "\t": (a.match(/\t/g) || []).length, ";": (a.match(/;/g) || []).length, ",": (a.match(/,/g) || []).length };
+  let sep = "\t", best = cont["\t"];
+  [";", ","].forEach(k => { if (cont[k] > best) { sep = k; best = cont[k]; } });
+  const vistos = new Set();
+  ls.forEach((l, i) => {
+    let c;
+    if (best === 0) { const m = l.trim().match(/^(\S+)\s+(.+)$/); c = m ? [m[1], m[2]] : [l.trim()]; } else c = dividir(l, sep);
+    if (i === 0 && /^(n[uú]mero|c[oó]digo|tag|n[º°o]\.?|id)$/i.test(c[0] || "")) return;
+    const numero = (c[0] || "").trim().slice(0, 60), nome = (c[1] || "").trim().slice(0, 200), setor = (c[2] || "").trim().slice(0, 80);
+    if (!numero || !nome) { res.ignoradas++; return; }
+    if (vistos.has(numero)) { res.repetidos++; return; }
+    vistos.add(numero); res.itens.push({ numero, nome, setor });
+  });
+  return res;
+}
+function modalImportar() {
+  abrir('<header class="mh"><h2 id="m-titulo">Importar lista de equipamentos</h2></header><div id="imp-corpo">' +
+    '<p class="dica">Uma linha por equipamento: <b>número</b>, <b>nome</b> e, se quiser, <b>setor</b>. No Excel, selecione as colunas, copie e cole aqui. Também aceita ficheiro .csv ou .txt. Equipamentos que já existem têm só o nome e o setor atualizados.</p>' +
+    '<div class="fld"><label for="imp-txt">Lista</label><textarea id="imp-txt" rows="7" spellcheck="false" placeholder="TR-0001;Torno CNC;Maquinação&#10;PR-0002;Prensa hidráulica 200 t;Estampagem&#10;CP-0003;Compressor de parafuso;Utilidades"></textarea></div>' +
+    '<div class="fld"><label for="imp-file">Ou escolha um ficheiro</label><input id="imp-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain"></div>' +
+    '<div id="imp-prev" class="prev" aria-live="polite">Cole a lista para ver quantos equipamentos serão importados.</div>' +
+    '<label class="chk"><input type="checkbox" id="imp-plano"> Criar um plano de manutenção para os equipamentos novos</label>' +
+    '<div id="imp-planobox" hidden>' + planoCampos(null, true) + "</div>" +
+    '<div class="erro" id="f-erro" role="alert"></div><div class="acoes"><button class="btn" data-act="fechar">Cancelar</button><button class="btn pri" id="imp-go" disabled>Importar</button></div></div>', { tipo: "imp", imp: null });
+}
+function previaImport() {
+  const r = lerLista($("#imp-txt").value), mapa = new Map(equip.map(e => [e.numero, e]));
+  r.itens.forEach(i => { const e = mapa.get(i.numero); i.existe = !!e; i.mudou = !!e && (e.nome !== i.nome || (i.setor && i.setor !== (e.setor || ""))); });
+  modal.imp = r;
+  const novos = r.itens.filter(i => !i.existe).length, ex = r.itens.length - novos, mud = r.itens.filter(i => i.mudou).length;
+  const p = $("#imp-prev"), go = $("#imp-go");
+  if (!r.itens.length) { p.textContent = $("#imp-txt").value.trim() ? "Nenhuma linha válida. Cada linha precisa de número e nome." : "Cole a lista para ver quantos equipamentos serão importados."; go.disabled = true; return; }
+  p.innerHTML = "<b>" + r.itens.length + " equipamentos encontrados</b>: " + novos + " novos, " + ex + " já registados" + (mud ? " (" + mud + " com dados a atualizar)" : "") + "." +
+    (r.ignoradas ? " " + r.ignoradas + " linhas ignoradas (sem número ou nome)." : "") + (r.repetidos ? " " + r.repetidos + " repetidas na lista." : "") +
+    '<br><span class="mono">' + esc(r.itens[0].numero) + "</span> " + esc(r.itens[0].nome) + (r.itens[1] ? '<br><span class="mono">' + esc(r.itens[1].numero) + "</span> " + esc(r.itens[1].nome) : "") + (r.itens.length > 2 ? "<br>…" : "");
+  go.disabled = (novos + mud) === 0;
+  if (go.disabled) p.innerHTML += "<br>Nada de novo para importar.";
+}
+async function executarImport() {
+  const imp = modal.imp; if (!imp || !imp.itens.length) return;
+  const box = $("#f-erro"); box.textContent = "";
+  let base = null;
+  if ($("#imp-plano").checked) { const r = lerPlano(true); if (r.erro) { box.textContent = r.erro; return; } base = r.plano; }
+  const mapa = new Map(equip.map(e => [e.numero, e]));
+  const itens = imp.itens.filter(i => !i.existe || i.mudou);
+  ocupado = true; $("#sheet").innerHTML = telaProgresso("A importar equipamentos"); atualizaProg(0, itens.length);
+  let feitos = 0, falha = "";
+  try {
+    for (const lote of chunks(itens, 200)) {
+      const rows = lote.map(i => ({ numero: i.numero, nome: i.nome, setor: i.setor || (mapa.get(i.numero) ? mapa.get(i.numero).setor || "" : "") }));
+      const { data, error } = await sb.from("equipamentos").upsert(rows, { onConflict: "numero" }).select("id,numero");
+      if (error) throw error;
+      if (base) {
+        const novos = new Set(lote.filter(i => !i.existe).map(i => i.numero));
+        const planos = data.filter(d => novos.has(d.numero)).map(d => ({ equipamento_id: d.id, tarefa: base.tarefa, dias: base.dias, ultima: base.ultima, inicio: hoje() }));
+        if (planos.length) { const r2 = await sb.from("planos").insert(planos); if (r2.error) throw r2.error; }
+      }
+      feitos += lote.length; atualizaProg(feitos, itens.length);
+    }
+  } catch (e) { falha = msgDb(e); }
+  await carregarDados();
+  fimLote(feitos + " equipamentos gravados" + (falha ? ". Parou com um erro: " + falha : "."));
+}
+function modalLote() {
+  const L = listaFiltrada();
+  abrir('<header class="mh"><h2 id="m-titulo">Plano em lote</h2></header><form id="f-lote" autocomplete="off"><div>' +
+    "<p>Adiciona o plano abaixo a <b>" + L.length + " equipamentos</b> (" + esc(descFiltro()) + "). Quem já tem um plano com a mesma tarefa é ignorado.</p>" +
+    planoCampos(null, true) + '<div class="dica">Dica: use a pesquisa e os filtros antes de abrir esta janela para escolher que equipamentos recebem o plano.</div>' + acoesForm("Aplicar a " + L.length) + "</div></form>", { tipo: "lote" });
+  if (!L.length) $("#f-lote button[type=submit]").disabled = true;
+}
+async function executarLote() {
+  const r = lerPlano(true), box = $("#f-erro");
+  if (r.erro) { box.textContent = r.erro; return; }
+  const t = norm(r.plano.tarefa).trim();
+  const alvo = listaFiltrada().filter(e => !e._rows.some(x => norm(x.p.tarefa).trim() === t));
+  if (!alvo.length) { box.textContent = "Todos os equipamentos filtrados já têm essa tarefa."; return; }
+  ocupado = true; $("#sheet").innerHTML = telaProgresso("A aplicar plano"); atualizaProg(0, alvo.length);
+  let feitos = 0, falha = "";
+  try {
+    for (const lote of chunks(alvo, 500)) {
+      const rows = lote.map(e => ({ equipamento_id: e.id, tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, inicio: hoje() }));
+      const { error } = await sb.from("planos").insert(rows);
+      if (error) throw error;
+      feitos += lote.length; atualizaProg(feitos, alvo.length);
+    }
+  } catch (e) { falha = msgDb(e); }
+  await carregarDados();
+  fimLote(feitos + " equipamentos atualizados" + (falha ? ". Parou com um erro: " + falha : "."));
+}
+
+/* ====================== formulários ====================== */
+async function gravar(fn) {
+  for (let t = 0; t < 2; t++) {
+    try { const r = await fn(); if (r && r.error) throw r.error; return true; }
+    catch (e) {
+      if (t === 0 && e && String(e.message || "").toLowerCase().includes("fetch")) { await sleep(600); continue; }
+      const box = $("#f-erro"); if (box) box.textContent = msgDb(e); else toast(msgDb(e)); return false;
+    }
+  }
+  return false;
+}
+document.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const f = ev.target, erro = $("#a-erro") || $("#f-erro"), btn = f.querySelector("button[type=submit]");
+  if (erro) erro.textContent = "";
+  const falha = m => { if (erro) erro.textContent = m; };
+
+  /* --- autenticação --- */
+  if (f.id === "f-login") {
+    const email = $("#a-email").value.trim(), senha = $("#a-senha").value;
+    if (!EMAIL_RE.test(email) || !senha) return falha("Indique o email e a senha.");
+    btn.disabled = true; await fazerLogin(email, senha); if (document.contains(btn)) btn.disabled = false; return;
+  }
+  if (f.id === "f-registo") {
+    const nome = $("#a-nome").value.trim(), email = $("#a-email").value.trim(), s1 = $("#a-senha").value, s2 = $("#a-senha2").value;
+    if (!nome) return falha("Indique o seu nome.");
+    if (!EMAIL_RE.test(email)) return falha("Indique um email válido.");
+    if (s1.length < 8) return falha("A senha tem de ter pelo menos 8 caracteres.");
+    if (s1 !== s2) return falha("As duas senhas não são iguais.");
+    btn.disabled = true; await fazerRegisto(nome, email, s1); if (document.contains(btn)) btn.disabled = false; return;
+  }
+  if (f.id === "f-esqueci") {
+    const email = $("#a-email").value.trim();
+    if (!EMAIL_RE.test(email)) return falha("Indique um email válido.");
+    btn.disabled = true; await pedirRecuperacao(email); if (document.contains(btn)) btn.disabled = false; return;
+  }
+  if (f.id === "f-reset") {
+    const s1 = $("#a-senha").value, s2 = $("#a-senha2").value;
+    if (s1.length < 8) return falha("A senha tem de ter pelo menos 8 caracteres.");
+    if (s1 !== s2) return falha("As duas senhas não são iguais.");
+    btn.disabled = true; await definirNovaSenha(s1); if (document.contains(btn)) btn.disabled = false; return;
+  }
+
+  /* --- dados --- */
+  if (!sb || !perfil || perfil.status !== "aprovado") return;
+  if (f.id === "f-reg") {
+    const e = equipPorId(f.dataset.eq), pl = e && e._rows.find(r => r.p.id === f.dataset.plano);
+    const data = $("#r-data").value, obs = $("#r-obs").value.trim();
+    if (!pl) return falha("Esse plano foi removido por outra pessoa.");
+    if (!DATA_RE.test(data) || data > hoje()) return falha("Indique uma data válida, que não seja no futuro.");
+    btn.disabled = true;
+    const ok = await gravar(() => sb.rpc("registar_execucao", { p_plano: pl.p.id, p_data: data, p_obs: obs }));
+    btn.disabled = false;
+    if (ok) { toast("Manutenção registada"); await carregarDados(); if (rota() === "execucoes") carregarExec(); voltar(); }
+  } else if (f.id === "f-equip") {
+    const id = f.dataset.id, numero = $("#e-num").value.trim(), nome = $("#e-nome").value.trim(), setor = $("#e-setor").value.trim();
+    if (!numero || !nome) return falha("Indique o número e o nome do equipamento.");
+    let plano = null;
+    if (!id) { const r = lerPlano(false); if (r.erro) return falha(r.erro); plano = r.plano; if (equip.some(x => x.numero === numero)) return falha("Já existe um equipamento com o número " + numero + "."); }
+    btn.disabled = true;
+    let novoId = id;
+    const ok = await gravar(async () => {
+      if (id) return sb.from("equipamentos").update({ nome, setor }).eq("id", id);
+      const r = await sb.from("equipamentos").insert({ numero, nome, setor }).select("id").single();
+      if (r.error) return r;
+      novoId = r.data.id;
+      if (plano) return sb.from("planos").insert({ equipamento_id: novoId, tarefa: plano.tarefa, dias: plano.dias, ultima: plano.ultima, inicio: hoje() });
+      return r;
+    });
+    btn.disabled = false;
+    if (ok) { toast(id ? "Dados guardados" : "Equipamento registado"); await carregarDados(); modalDetalhe(novoId); }
+  } else if (f.id === "f-plano") {
+    const e = equipPorId(f.dataset.eq); if (!e) return falha("Equipamento não encontrado.");
+    const r = lerPlano(true); if (r.erro) return falha(r.erro);
+    btn.disabled = true;
+    const ok = await gravar(() => f.dataset.plano
+      ? sb.from("planos").update({ tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima }).eq("id", f.dataset.plano)
+      : sb.from("planos").insert({ equipamento_id: e.id, tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, inicio: hoje() }));
+    btn.disabled = false;
+    if (ok) { toast("Plano guardado"); await carregarDados(); voltar(); }
+  } else if (f.id === "f-lote") executarLote();
+});
+
+/* ====================== cliques ====================== */
+function armar(btn, txt, fn) {
+  if (btn.dataset.armado) { fn(); return; }
+  btn.dataset.armado = "1"; const antes = btn.textContent; btn.textContent = txt;
+  setTimeout(() => { if (document.contains(btn)) { delete btn.dataset.armado; btn.textContent = antes; } }, 4000);
+}
+function csv(rows) {
+  return "﻿" + rows.map(r => r.map(c => {
+    c = String(c == null ? "" : c); if (/^[=+@]|^-(?!\d)/.test(c)) c = "'" + c;
+    return /[;"\n\r]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c;
+  }).join(";")).join("\r\n");
+}
+function baixar(nome, rows) {
+  const url = URL.createObjectURL(new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = nome + "-" + hoje() + ".csv";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+document.addEventListener("click", async ev => {
+  const au = ev.target.closest("[data-auth]");
+  if (au) {
+    const v = au.dataset.auth;
+    if (v === "reenviar") {
+      const { error } = await sb.auth.resend({ type: "signup", email: reenviarEmail, options: { emailRedirectTo: redirecionamento() } });
+      authMsg = error ? { t: "bad", m: msgAuth(error) } : { t: "ok", m: "Email de confirmação reenviado para " + reenviarEmail + "." };
+      if (!error) reenviarEmail = "";
+      render(); return;
+    }
+    authView = v; authMsg = null; reenviarEmail = ""; render(); return;
+  }
+  if (ev.target.id === "imp-go") { executarImport(); return; }
+  const t = ev.target.closest("[data-act]"); if (!t) return;
+  const a = t.dataset.act, d = t.dataset;
+  if (a === "abrir-eq") modalDetalhe(d.id);
+  else if (a === "reg") modalRegisto(d.eq, d.plano, !!d.volta);
+  else if (a === "novo-eq") modalEquip(null);
+  else if (a === "editar-eq") modalEquip(d.id);
+  else if (a === "novo-plano") modalPlano(d.eq, null);
+  else if (a === "editar-plano") modalPlano(d.eq, d.plano);
+  else if (a === "importar") modalImportar();
+  else if (a === "lote") modalLote();
+  else if (a === "fechar") fechar();
+  else if (a === "voltar") voltar();
+  else if (a === "mais") { filtro.limite += 100; renderEquip(); }
+  else if (a === "sair") { await sb.auth.signOut(); }
+  else if (a === "verificar") { carregando = true; render(); await carregarPerfil(); carregando = false; if (perfil && perfil.status === "aprovado") await entrar(); else render(); }
+  else if (a === "ir-status" || a === "ir-setor") {
+    Object.assign(filtro, { q: "", setor: a === "ir-setor" ? d.setor : "", status: a === "ir-status" ? d.st : "", limite: 100 });
+    $("#busca").value = ""; $("#f-status").value = filtro.status; setoresKey = "";
+    if (location.hash === "#equipamentos") render(); else location.hash = "equipamentos";
+  }
+  else if (a === "excluir-plano") armar(t, "Clique de novo para remover", async () => {
+    const ok = await gravar(() => sb.from("planos").delete().eq("id", d.plano));
+    if (ok) { toast("Plano removido"); await carregarDados(); }
+  });
+  else if (a === "excluir-eq") armar(t, "Clique de novo para apagar", async () => {
+    const ok = await gravar(() => sb.from("equipamentos").delete().eq("id", d.id));
+    if (ok) { toast("Equipamento apagado"); fechar(); await carregarDados(); }
+  });
+  else if (a === "exp-exec") {
+    try {
+      const L = await fetchAll("execucoes", "id,data,tarefa,por,obs,criado_em,equipamentos(numero,nome,setor)");
+      L.sort((x, y) => String(y.data).localeCompare(String(x.data)) || String(y.criado_em).localeCompare(String(x.criado_em)));
+      baixar("execucoes", [["Data", "Nº", "Equipamento", "Setor", "Tarefa", "Responsável", "Observações"]].concat(L.map(x => { const e = x.equipamentos || {}; return [br(x.data), e.numero || "", e.nome || "", e.setor || "", x.tarefa, x.por, x.obs || ""]; })));
+    } catch (e) { toast(msgDb(e)); }
+  }
+  else if (a === "exp-sit") {
+    const rows = [["Nº", "Equipamento", "Setor", "Tarefa", "Periodicidade (dias)", "Última execução", "Próxima", "Situação"]];
+    equip.forEach(e => { if (!e._rows.length) rows.push([e.numero, e.nome, e.setor || "", "", "", "", "", ST.sem.t]); e._rows.forEach(r => rows.push([e.numero, e.nome, e.setor || "", r.p.tarefa, r.dias, br(r.p.ultima), br(r.due), ST[r.st].t])); });
+    baixar("situacao-planos", rows);
+  }
+  else if (a === "u-aprovar") mudarUsuario(d.id, { status: "aprovado", decidido_em: new Date().toISOString() }, "Conta aprovada");
+  else if (a === "u-recusar") armar(t, "Clique de novo para recusar", () => mudarUsuario(d.id, { status: "recusado", decidido_em: new Date().toISOString() }, "Conta recusada"));
+  else if (a === "u-revogar") armar(t, "Clique de novo para revogar", () => mudarUsuario(d.id, { status: "recusado", is_admin: false, decidido_em: new Date().toISOString() }, "Acesso revogado"));
+  else if (a === "u-fazer-admin") armar(t, "Clique de novo para confirmar", () => mudarUsuario(d.id, { is_admin: true }, "Passou a administrador"));
+  else if (a === "u-tirar-admin") mudarUsuario(d.id, { is_admin: false }, "Deixou de ser administrador");
+});
+document.addEventListener("change", ev => {
+  const t = ev.target;
+  if (t.id === "p-per") { $("#p-diasbox").hidden = t.value !== "x"; if (t.value === "x") $("#p-dias").focus(); }
+  else if (t.id === "imp-plano") $("#imp-planobox").hidden = !t.checked;
+  else if (t.id === "imp-file" && t.files && t.files[0]) t.files[0].text().then(txt => { $("#imp-txt").value = txt; previaImport(); }).catch(() => { $("#f-erro").textContent = "Não foi possível ler o ficheiro."; });
+  else if (t.id === "f-setor") { filtro.setor = t.value; filtro.limite = 100; renderEquip(); }
+  else if (t.id === "f-status") { filtro.status = t.value; filtro.limite = 100; renderEquip(); }
+});
+document.addEventListener("input", ev => {
+  const t = ev.target;
+  if (t.id === "busca") { filtro.q = t.value; filtro.limite = 100; renderEquip(); }
+  else if (t.id === "imp-txt") previaImport();
+});
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && modal.aberto) fechar(); });
+window.addEventListener("hashchange", aoMudarRota);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && perfil && perfil.status === "aprovado" && !modal.aberto) { carregarDados(); carregarPendentes(); }
+});
+
+/* ====================== início ====================== */
+function boot() {
+  if (!CFG_OK) { carregando = false; render(); return; }
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+  render();
+  sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
+}
+boot();
+})();
