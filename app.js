@@ -45,7 +45,9 @@ function msgAuth(e) {
   if (m.includes("same password") || m.includes("different from the old")) return "A nova senha tem de ser diferente da anterior.";
   if (m.includes("password") && (m.includes("characters") || m.includes("weak") || m.includes("short"))) return "A senha é demasiado fraca. Use pelo menos 8 caracteres.";
   if (m.includes("failed to fetch") || m.includes("network")) return "Sem ligação à internet. Tente de novo.";
-  return "Não foi possível concluir. Tente de novo.";
+  if (m.includes("api key") || m.includes("apikey")) return "A chave do projeto foi recusada pelo Supabase (" + ((e && e.message) || "sem detalhe") + ").";
+  if (console && console.error) console.error("Erro de autenticação:", e);
+  return "Não foi possível concluir. Detalhe técnico: " + ((e && (e.message || e.code)) || "sem resposta") + (e && e.status ? " (código " + e.status + ")" : "") + ".";
 }
 function msgDb(e) {
   const c = e && e.code, m = String((e && e.message) || "").toLowerCase();
