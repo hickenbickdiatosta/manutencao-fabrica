@@ -458,7 +458,7 @@ function modalRegisto(eqId, planoId, volta) {
   abrir('<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">Registar manutenção</h2><div class="muted">' + esc(e.nome) + "</div></div></header>" +
     '<form id="f-reg" data-eq="' + esc(eqId) + '" data-plano="' + esc(planoId) + '" autocomplete="off"><div class="fld"><label>Tarefa</label><div>' + esc(p.p.tarefa) + "</div></div>" +
     '<div class="fld"><label for="r-data">Data da execução</label><input id="r-data" type="date" required value="' + hoje() + '" max="' + hoje() + '"><div class="dica">Será registada em nome de ' + esc(perfil.nome || perfil.email) + ".</div></div>" +
-    '<div class="fld"><label for="r-obs">Observações (opcional)</label><textarea id="r-obs" rows="3" maxlength="600" style="font-family:var(--f-body);font-size:16px" placeholder="Peças trocadas, problemas encontrados…"></textarea></div>' +
+    '<div class="fld"><label for="r-obs">Observações (opcional)</label><textarea id="r-obs" class="plain" rows="3" maxlength="600" placeholder="Peças trocadas, problemas encontrados…"></textarea></div>' +
     acoesForm("Registar") + "</form>", { tipo: "reg", origem: volta ? { tipo: "detalhe", id: eqId } : null });
   $("#r-obs").focus();
 }
