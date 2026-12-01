@@ -1,4 +1,4 @@
-# Manutenções Preventivas - Diatosta
+# Diacontrol
 
 Aplicação web para controlo de manutenções preventivas de equipamentos de uma fábrica.
 

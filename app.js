@@ -274,7 +274,7 @@ function central(html) {
 }
 function msgHtml() { return authMsg && authView !== "enviado" ? '<div class="msg ' + esc(authMsg.t) + '" role="alert">' + esc(authMsg.m) + "</div>" : ""; }
 function telaAuth() {
-  const marca = '<div class="marca">Manutenções Preventivas - Diatosta</div>';
+  const marca = '<div class="marca">Diacontrol</div>';
   if (authView === "registo") return marca + "<h1>Criar conta</h1><p>Depois de confirmar o email, o administrador tem de aprovar a conta antes de a poder usar.</p>" + msgHtml() +
     '<form id="f-registo" novalidate><div class="fld"><label for="a-nome">Nome</label><input id="a-nome" type="text" maxlength="80" autocomplete="name" required></div>' +
     '<div class="fld"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required></div>' +
@@ -302,7 +302,7 @@ function telaAuth() {
     '<div class="links"><button class="link" data-auth="registo">Criar conta</button><button class="link" data-auth="esqueci">Esqueci a senha</button></div>';
 }
 function telaPendente() {
-  const marca = '<div class="marca">Manutenções Preventivas - Diatosta</div>';
+  const marca = '<div class="marca">Diacontrol</div>';
   if (perfil.status === "recusado") return marca + "<h1>Acesso não autorizado</h1><p>O administrador não aprovou esta conta. Fale com ele se achar que foi engano.</p>" +
     '<div class="acoes" style="justify-content:flex-start"><button class="btn" data-act="sair">Sair</button></div>';
   return marca + "<h1>A aguardar aprovação</h1>" +
@@ -315,12 +315,12 @@ function telaPendente() {
 function rota() { const a = (location.hash || "").slice(1); return ABAS.includes(a) ? a : "painel"; }
 function render() {
   if (!CFG_OK) {
-    return central('<div class="marca">Manutenções Preventivas - Diatosta</div><h1>Falta configurar</h1><p>Preencha <b>SUPABASE_URL</b> e <b>SUPABASE_ANON_KEY</b> no ficheiro <b>config.js</b> e publique de novo.</p>');
+    return central('<div class="marca">Diacontrol</div><h1>Falta configurar</h1><p>Preencha <b>SUPABASE_URL</b> e <b>SUPABASE_ANON_KEY</b> no ficheiro <b>config.js</b> e publique de novo.</p>');
   }
-  if (carregando) return central('<div class="marca">Manutenções Preventivas - Diatosta</div><h1>A carregar…</h1>');
+  if (carregando) return central('<div class="marca">Diacontrol</div><h1>A carregar…</h1>');
   if (authView === "reset") return central(telaAuth());
   if (!user) return central(telaAuth());
-  if (!perfil) return central('<div class="marca">Manutenções Preventivas - Diatosta</div><h1>Não foi possível abrir a conta</h1><p>' + esc(erroGlobal || "O perfil desta conta não foi encontrado.") + '</p><div class="acoes" style="justify-content:flex-start"><button class="btn pri" data-act="verificar">Tentar de novo</button><button class="btn" data-act="sair">Sair</button></div>');
+  if (!perfil) return central('<div class="marca">Diacontrol</div><h1>Não foi possível abrir a conta</h1><p>' + esc(erroGlobal || "O perfil desta conta não foi encontrado.") + '</p><div class="acoes" style="justify-content:flex-start"><button class="btn pri" data-act="verificar">Tentar de novo</button><button class="btn" data-act="sair">Sair</button></div>');
   if (perfil.status !== "aprovado") return central(telaPendente());
   $("#central").hidden = true; $("#app").hidden = false;
   renderApp();
@@ -433,7 +433,7 @@ function folhaHtml(grupos) {
       '<div class="f-ass"><div class="f-com"><span>Comentário</span></div><div class="f-sig"><span>Assinatura</span></div><div class="f-dt"><span>Data</span></div></div></div>'
     ).join("") + "</section>").join("");
   const dest = folhaDest && folhaDest !== "__nao" ? nomeResp(folhaDest) : "";
-  return '<div class="f-cab"><div><h2>Manutenções a executar</h2><div class="f-sub">Diatosta' + (dest ? " · Responsável: " + esc(dest) : "") + '</div></div>' +
+  return '<div class="f-cab"><div><h2>Manutenções a executar</h2><div class="f-sub">Diacontrol' + (dest ? " · Responsável: " + esc(dest) : "") + '</div></div>' +
     '<div class="f-meta">Impresso em ' + br(hoje()) + "<br>por " + esc(perfil.nome || perfil.email) + "<br><b>" + grupos.length + (grupos.length === 1 ? " equipamento" : " equipamentos") + " · " + nTar + (nTar === 1 ? " tarefa" : " tarefas") + "</b></div></div>" + blocos;
 }
 const folhaCab = (sub, botoes) => '<header class="mh"><div><h2 id="m-titulo">Imprimir lista A4</h2><div class="muted">' + sub + '</div></div><div class="mh-ac">' + botoes + "</div></header>";

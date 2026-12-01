@@ -4,6 +4,11 @@
 window.NOVIDADES = [
   {
     data: "2026-12-01",
+    titulo: "Novo nome: Diacontrol",
+    texto: "A aplicação passou a chamar-se Diacontrol."
+  },
+  {
+    data: "2026-12-01",
     titulo: "Novo ícone",
     texto: "O separador do navegador passou a mostrar uma engrenagem laranja como ícone da aplicação."
   },
