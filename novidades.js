@@ -4,8 +4,18 @@
 window.NOVIDADES = [
   {
     data: "2026-12-01",
+    titulo: "Marca do equipamento",
+    texto: "Ao adicionar ou editar um equipamento, pode indicar a marca (campo opcional). A marca aparece na lista, no detalhe, na folha impressa e na pesquisa."
+  },
+  {
+    data: "2026-12-01",
+    titulo: "Equipamentos sem número",
+    texto: "Ao adicionar um equipamento, pode assinalar que ele não tem número. Fica registado com um número provisório (S/N-001, S/N-002…) e destacado a laranja, com um aviso no Painel e em Equipamentos, até lhe atribuir o número real (Editar dados)."
+  },
+  {
+    data: "2026-12-01",
     titulo: "Tarefas atribuídas à equipa",
-    texto: "Cada tarefa de manutenção pode ter um responsável, escolhido entre os membros da equipa. O responsável aparece no painel, no equipamento e na folha impressa."
+    texto: "Cada tarefa de manutenção pode ter um responsável, escolhido entre os membros da equipa. O responsável aparece no equipamento e na folha impressa."
   },
   {
     data: "2026-12-01",

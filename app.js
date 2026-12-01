@@ -33,8 +33,16 @@ let sb = null, user = null, perfil = null;
 let carregando = true, authView = "login", authMsg = null, reenviarEmail = "", erroGlobal = "", dadosOk = false;
 let equip = [], linhas = [], execs = [], execTotal = 0, ex30 = 0, usuarios = [], pendentes = 0;
 let novidadesChecadas = false;
+let colMarca = true;
 let equipa = [], colResp = true; // membros aprovados (para atribuir tarefas) e se a base de dados já tem a coluna responsavel_id
 const nomeResp = id => { const m = equipa.find(x => x.id === id); return m ? m.nome : ""; };
+const semNum = n => /^S\/N-/i.test(n || "");
+const numHtml = n => esc(n) + (semNum(n) ? ' <span class="sn" title="Este equipamento ainda não tem número">Sem número</span>' : "");
+function proximoSN() { let m = 0; equip.forEach(e => { const x = /^S\/N-(\d+)$/i.exec(e.numero); if (x) m = Math.max(m, +x[1]); }); return "S/N-" + String(m + 1).padStart(3, "0"); }
+function atualizarAvisoSN() {
+  const n = equip.filter(e => semNum(e.numero)).length;
+  document.querySelectorAll(".aviso-sn").forEach(b => { b.hidden = !n; b.innerHTML = n ? "<span><b>" + n + (n === 1 ? " equipamento sem número" : " equipamentos sem número") + "</b> · falta atribuir o número real.</span> <button class=\"btn sm\" data-act=\"ver-sn\" type=\"button\">Ver</button>" : ""; });
+}
 const respCampo = p => colResp ? { responsavel_id: p.responsavel_id || null } : {};
 let modal = {}, ocupado = false, ultimoFoco = null, toastT = 0, setoresKey = "", execCarregando = false;
 const filtro = { q: "", setor: "", status: "", limite: 100 };
@@ -101,9 +109,10 @@ function calcular() {
       if (e._pior === "sem" || ORD[st] < ORD[e._pior]) e._pior = st;
       if (!e._prox || r.delta < e._prox.delta) e._prox = r;
     });
-    e._busca = norm(e.numero + " " + e.nome + " " + (e.setor || ""));
+    e._busca = norm(e.numero + " " + e.nome + " " + (e.setor || "") + " " + (e.marca || ""));
   });
   equip.sort((a, b) => a.numero.localeCompare(b.numero, "pt", { numeric: true }));
+  atualizarAvisoSN();
 }
 
 /* ====================== acesso ao banco de dados ====================== */
@@ -122,7 +131,8 @@ async function fetchAll(table, select, build) {
 async function carregarDados() {
   try {
     let pl;
-    const eqP = fetchAll("equipamentos", "id,numero,nome,setor");
+    const eqP = fetchAll("equipamentos", "id,numero,nome,setor,marca").then(r => { colMarca = true; return r; }, e => {
+      if (e && (e.code === "42703" || /marca/.test(e.message || ""))) { colMarca = false; return fetchAll("equipamentos", "id,numero,nome,setor"); } throw e; });
     try { pl = await fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio,responsavel_id"); colResp = true; }
     catch (e) { if (e && (e.code === "42703" || /responsavel_id/.test(e.message || ""))) { colResp = false; pl = await fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio"); } else throw e; }
     const eq = await eqP;
@@ -350,14 +360,13 @@ function aoMudarRota() {
 
 /* ---------- painel ---------- */
 // Um equipamento por linha, com todas as suas tarefas pendentes (atrasadas e a vencer) por baixo.
-const respTxt = p => { const n = p.responsavel_id ? nomeResp(p.responsavel_id) : ""; return n ? '<small class="g-resp">Responsável: ' + esc(n) + "</small>" : ""; };
 function itemHtml(g) {
   const e = g.e;
-  return '<li class="grupo"><div class="g-cab"><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + esc(e.numero) + "</button>" +
+  return '<li class="grupo"><div class="g-cab"><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + numHtml(e.numero) + "</button>" +
     '<span class="it-nome">' + esc(e.nome) + "</span>" + (e.setor ? '<span class="g-setor">' + esc(e.setor) + "</span>" : "") + '</div><ul class="g-tarefas">' +
     g.tarefas.map(r => {
       const c = ST[r.st].c;
-      return '<li class="g-t"><div class="g-tarefa">' + esc(r.p.tarefa) + respTxt(r.p) + '</div><div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
+      return '<li class="g-t"><div class="g-tarefa">' + esc(r.p.tarefa) + '</div><div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
         '<button class="btn sm" data-act="reg" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '">Registar</button></div></li>';
     }).join("") + "</ul></li>";
 }
@@ -422,7 +431,7 @@ function folhaHtml() {
   const blocos = setores.map(s => {
     const L = porSetor[s].sort((x, y) => x.e.numero.localeCompare(y.e.numero, "pt", { numeric: true }));
     return '<section class="f-setor"><h3>' + esc(s || "Sem setor") + "</h3>" + L.map(g =>
-      '<div class="f-eq"><div class="f-eq-cab"><b class="mono">' + esc(g.e.numero) + "</b> " + esc(g.e.nome) + "</div>" +
+      '<div class="f-eq"><div class="f-eq-cab"><b class="mono">' + numHtml(g.e.numero) + "</b> " + esc(g.e.nome) + (g.e.marca ? '<small class="f-resp"> · ' + esc(g.e.marca) + "</small>" : "") + "</div>" +
       '<ul class="f-tar">' + g.tarefas.map(r => { const n = r.p.responsavel_id ? nomeResp(r.p.responsavel_id) : "";
         return '<li><i class="f-cx"></i><span class="f-t">' + esc(r.p.tarefa) + (n ? '<small class="f-resp"> · ' + esc(n) + "</small>" : "") + '</span><span class="f-p' + (r.st === "atrasada" ? " f-atr" : "") + '">' +
         (r.st === "atrasada" ? "ATRASADA · " : "") + (r.delta < 0 ? "venceu " : "vence ") + br(r.due) + "</span></li>"; }).join("") + "</ul>" +
@@ -484,8 +493,8 @@ function renderEquip() {
   $("#info-eq").textContent = L.length === equip.length ? equip.length + " equipamentos" : "A mostrar " + L.length + " de " + equip.length + " equipamentos";
   $("#tb-eq").innerHTML = vis.length ? vis.map(e => {
     const pr = e._prox, np = e._rows.length;
-    return '<tr data-act="abrir-eq" data-id="' + esc(e.id) + '"><td><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + esc(e.numero) + "</button></td>" +
-      "<td>" + esc(e.nome) + '</td><td class="hide-sm">' + esc(e.setor || "—") + '</td><td class="hide-sm">' + (np ? np + (np === 1 ? " plano" : " planos") : "—") + "</td>" +
+    return '<tr data-act="abrir-eq" data-id="' + esc(e.id) + '"><td><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + numHtml(e.numero) + "</button></td>" +
+      "<td>" + esc(e.nome) + (e.marca ? "<small>" + esc(e.marca) + "</small>" : "") + '</td><td class="hide-sm">' + esc(e.setor || "—") + '</td><td class="hide-sm">' + (np ? np + (np === 1 ? " plano" : " planos") : "—") + "</td>" +
       "<td>" + (pr ? br(pr.due) + "<small>" + rel(pr.delta) + "</small>" : "—") + "</td><td>" + pill(e._pior) + "</td></tr>";
   }).join("") : '<tr><td colspan="6" class="vazio-s">Nenhum equipamento encontrado com esses filtros.</td></tr>';
   $("#mais-eq").innerHTML = L.length > vis.length ? '<div class="mais"><button class="btn" data-act="mais">Mostrar mais (' + (L.length - vis.length) + ")</button></div>" : "";
@@ -496,7 +505,7 @@ function renderExec() {
   $("#info-exec").textContent = execs.length ? (execTotal > execs.length ? "Últimas " + execs.length + " de " + execTotal + " execuções" : execTotal + (execTotal === 1 ? " execução registada" : " execuções registadas")) : "Nenhuma execução registada ainda.";
   $("#tb-exec").innerHTML = execs.length ? execs.map(x => {
     const e = x.equipamentos || {};
-    return '<tr><td class="mono">' + br(x.data) + '</td><td><button class="link mono" data-act="abrir-eq" data-id="' + esc(x.equipamento_id) + '">' + esc(e.numero || "—") + "</button></td><td>" + esc(e.nome || "") + '</td><td class="hide-sm">' + esc(x.tarefa) + "</td><td>" + esc(x.por) + '</td><td class="hide-sm">' + esc(x.obs || "") + "</td></tr>";
+    return '<tr><td class="mono">' + br(x.data) + '</td><td><button class="link mono" data-act="abrir-eq" data-id="' + esc(x.equipamento_id) + '">' + numHtml(e.numero || "—") + "</button></td><td>" + esc(e.nome || "") + '</td><td class="hide-sm">' + esc(x.tarefa) + "</td><td>" + esc(x.por) + '</td><td class="hide-sm">' + esc(x.obs || "") + "</td></tr>";
   }).join("") : '<tr><td colspan="6" class="vazio-s">Quando alguém registar uma manutenção, ela aparece aqui.</td></tr>';
 }
 
@@ -576,7 +585,7 @@ function renderDetalhe() {
   }).join("") : '<li class="vazio-s">Este equipamento ainda não tem plano de manutenção.</li>';
   const h = modal.hist;
   const hist = h == null ? '<li class="vazio-s">A carregar…</li>' : h.length ? h.map(x => '<li><span class="mono">' + br(x.data) + "</span> · <b>" + esc(x.tarefa) + "</b> · " + esc(x.por) + (x.obs ? '<div class="obs">' + esc(x.obs) + "</div>" : "") + "</li>").join("") : '<li class="vazio-s">Nenhuma execução registada.</li>';
-  box.innerHTML = '<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">' + esc(e.nome) + '</h2><div class="muted">' + esc(e.setor || "Sem setor") + '</div></div><button class="btn sm" data-act="fechar">Fechar</button></header>' +
+  box.innerHTML = '<header class="mh"><div><span class="mono">' + numHtml(e.numero) + '</span><h2 id="m-titulo">' + esc(e.nome) + '</h2><div class="muted">' + esc(e.setor || "Sem setor") + (e.marca ? " · Marca: " + esc(e.marca) : "") + '</div></div><button class="btn sm" data-act="fechar">Fechar</button></header>' +
     '<div class="mbar"><button class="btn sm" data-act="editar-eq" data-id="' + esc(e.id) + '">Editar dados</button><button class="btn sm" data-act="novo-plano" data-eq="' + esc(e.id) + '">Adicionar plano</button></div>' +
     '<h3>Planos de manutenção</h3><ul class="lista">' + planos + "</ul><h3>Histórico" + (h && h.length >= 30 ? " (30 mais recentes)" : "") + '</h3><ul class="hist">' + hist + "</ul>" +
     (perfil.is_admin ? '<div class="rodape"><button class="btn sm danger" data-act="excluir-eq" data-id="' + esc(e.id) + '">Apagar equipamento</button></div>' : "");
@@ -584,7 +593,7 @@ function renderDetalhe() {
 function modalRegisto(eqId, planoId, volta) {
   const e = equipPorId(eqId), p = e && e._rows.find(r => r.p.id === planoId);
   if (!p) { toast("Esse plano já não existe."); return; }
-  abrir('<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">Registar manutenção</h2><div class="muted">' + esc(e.nome) + "</div></div></header>" +
+  abrir('<header class="mh"><div><span class="mono">' + numHtml(e.numero) + '</span><h2 id="m-titulo">Registar manutenção</h2><div class="muted">' + esc(e.nome) + "</div></div></header>" +
     '<form id="f-reg" data-eq="' + esc(eqId) + '" data-plano="' + esc(planoId) + '" autocomplete="off"><div class="fld"><label>Tarefa</label><div>' + esc(p.p.tarefa) + "</div></div>" +
     '<div class="fld"><label for="r-data">Data da execução</label><input id="r-data" type="date" required value="' + hoje() + '" max="' + hoje() + '"><div class="dica">Será registada em nome de ' + esc(perfil.nome || perfil.email) + ".</div></div>" +
     '<div class="fld"><label for="r-obs">Observações (opcional)</label><textarea id="r-obs" class="plain" rows="3" maxlength="600" placeholder="Peças trocadas, problemas encontrados…"></textarea></div>' +
@@ -594,15 +603,16 @@ function modalRegisto(eqId, planoId, volta) {
 function modalEquip(id) {
   const e = id ? equipPorId(id) : null, s = setores();
   abrir('<header class="mh"><h2 id="m-titulo">' + (e ? "Editar equipamento" : "Novo equipamento") + '</h2></header><form id="f-equip" data-id="' + esc(id || "") + '" autocomplete="off">' +
-    '<div class="row2"><div class="fld"><label for="e-num">Número (TAG)</label><input id="e-num" type="text" required maxlength="60" value="' + esc(e ? e.numero : "") + '"' + (e ? " readonly" : " autofocus") + ">" + (e ? '<div class="dica">O número identifica o equipamento e não pode ser alterado.</div>' : "") + "</div>" +
+    '<div class="row2"><div class="fld"><label for="e-num">Número (TAG)</label><input id="e-num" type="text" required maxlength="60" value="' + esc(e ? e.numero : "") + '"' + (e && !semNum(e.numero) ? " readonly" : " autofocus") + ">" + (e ? (semNum(e.numero) ? '<div class="dica dica-sn">Ainda não tem número. Escreva o número real e guarde para tirar o destaque.</div>' : '<div class="dica">O número identifica o equipamento e não pode ser alterado.</div>') : '<label class="chk"><input type="checkbox" id="e-sn"> Este equipamento não tem número</label><div class="dica" id="e-sn-dica" hidden>Será registado como <b>' + esc(proximoSN()) + '</b> e ficará destacado até lhe atribuir o número real.</div>') + "</div>" +
     '<div class="fld"><label for="e-setor">Setor</label><input id="e-setor" type="text" maxlength="80" list="dl-setor" value="' + esc(e ? e.setor || "" : "") + '"><datalist id="dl-setor">' + s.lista.map(x => '<option value="' + esc(x) + '">').join("") + "</datalist></div></div>" +
     '<div class="fld"><label for="e-nome">Nome do equipamento</label><input id="e-nome" type="text" required maxlength="200" value="' + esc(e ? e.nome : "") + '"></div>' +
+    (colMarca ? '<div class="fld"><label for="e-marca">Marca (opcional)</label><input id="e-marca" type="text" maxlength="80" value="' + esc(e ? e.marca || "" : "") + '" placeholder="Ex.: Siemens"></div>' : "") +
     (e ? "" : "<h3>Primeiro plano de manutenção</h3>" + planoCampos(null, false)) + acoesForm("Guardar") + "</form>", { tipo: "equip", origem: e ? { tipo: "detalhe", id } : null });
 }
 function modalPlano(eqId, planoId) {
   const e = equipPorId(eqId), r = e && planoId ? e._rows.find(x => x.p.id === planoId) : null;
   if (!e) return;
-  abrir('<header class="mh"><div><span class="mono">' + esc(e.numero) + '</span><h2 id="m-titulo">' + (r ? "Editar plano" : "Novo plano") + '</h2></div></header><form id="f-plano" data-eq="' + esc(eqId) + '" data-plano="' + esc(planoId || "") + '" autocomplete="off">' + planoCampos(r ? r.p : null, true) + acoesForm("Guardar") + "</form>", { tipo: "plano", origem: { tipo: "detalhe", id: eqId } });
+  abrir('<header class="mh"><div><span class="mono">' + numHtml(e.numero) + '</span><h2 id="m-titulo">' + (r ? "Editar plano" : "Novo plano") + '</h2></div></header><form id="f-plano" data-eq="' + esc(eqId) + '" data-plano="' + esc(planoId || "") + '" autocomplete="off">' + planoCampos(r ? r.p : null, true) + acoesForm("Guardar") + "</form>", { tipo: "plano", origem: { tipo: "detalhe", id: eqId } });
   $("#p-tarefa").focus();
 }
 
@@ -772,22 +782,25 @@ document.addEventListener("submit", async ev => {
     btn.disabled = false;
     if (ok) { toast("Manutenção registada"); await carregarDados(); if (rota() === "execucoes") carregarExec(); voltar(); }
   } else if (f.id === "f-equip") {
-    const id = f.dataset.id, numero = $("#e-num").value.trim(), nome = $("#e-nome").value.trim(), setor = $("#e-setor").value.trim();
-    if (!numero || !nome) return falha("Indique o número e o nome do equipamento.");
+    const id = f.dataset.id, nome = $("#e-nome").value.trim(), setor = $("#e-setor").value.trim(), mc = colMarca ? { marca: $("#e-marca").value.trim() } : {}, sn = !id && $("#e-sn") && $("#e-sn").checked;
+    let numero = sn ? proximoSN() : $("#e-num").value.trim();
+    if (!numero || !nome) return falha(sn ? "Indique o nome do equipamento." : "Indique o número e o nome do equipamento.");
+    if (id && !$("#e-num").readOnly && equip.some(x => x.numero === numero && x.id !== id)) return falha("Já existe um equipamento com o número " + numero + ".");
     let plano = null;
-    if (!id) { const r = lerPlano(false); if (r.erro) return falha(r.erro); plano = r.plano; if (equip.some(x => x.numero === numero)) return falha("Já existe um equipamento com o número " + numero + "."); }
+    if (!id) { const r = lerPlano(false); if (r.erro) return falha(r.erro); plano = r.plano; if (!sn && equip.some(x => x.numero === numero)) return falha("Já existe um equipamento com o número " + numero + "."); }
     btn.disabled = true;
     let novoId = id;
     const ok = await gravar(async () => {
-      if (id) return sb.from("equipamentos").update({ nome, setor }).eq("id", id);
-      const r = await sb.from("equipamentos").insert({ numero, nome, setor }).select("id").single();
+      if (id) return sb.from("equipamentos").update($("#e-num").readOnly ? { nome, setor, ...mc } : { numero, nome, setor, ...mc }).eq("id", id);
+      let r = await sb.from("equipamentos").insert({ numero, nome, setor, ...mc }).select("id").single();
+      for (let t = 0; sn && r.error && r.error.code === "23505" && t < 3; t++) { numero = "S/N-" + String(parseInt(numero.slice(4), 10) + 1).padStart(3, "0"); r = await sb.from("equipamentos").insert({ numero, nome, setor, ...mc }).select("id").single(); }
       if (r.error) return r;
       novoId = r.data.id;
       if (plano) return sb.from("planos").insert({ equipamento_id: novoId, tarefa: plano.tarefa, dias: plano.dias, ultima: plano.ultima, inicio: hoje(), ...respCampo(plano) });
       return r;
     });
     btn.disabled = false;
-    if (ok) { toast(id ? "Dados guardados" : "Equipamento registado"); await carregarDados(); modalDetalhe(novoId); }
+    if (ok) { toast(id ? "Dados guardados" : sn ? "Registado como " + numero + ". Falta atribuir o número." : "Equipamento registado"); await carregarDados(); modalDetalhe(novoId); }
   } else if (f.id === "f-plano") {
     const e = equipPorId(f.dataset.eq); if (!e) return falha("Equipamento não encontrado.");
     const r = lerPlano(true); if (r.erro) return falha(r.erro);
@@ -846,6 +859,10 @@ document.addEventListener("click", async ev => {
   else if (a === "voltar") voltar();
   else if (a === "mais") { filtro.limite += 100; renderEquip(); }
   else if (a === "tema") alternarTema();
+  else if (a === "ver-sn") {
+    Object.assign(filtro, { q: "S/N-", setor: "", status: "", limite: 100 }); $("#busca").value = "S/N-"; $("#f-setor").value = ""; $("#f-status").value = ""; setoresKey = "";
+    if (location.hash === "#equipamentos") render(); else location.hash = "equipamentos";
+  }
   else if (a === "sair") { await sb.auth.signOut(); }
   else if (a === "verificar") { carregando = true; render(); await carregarPerfil(); carregando = false; if (perfil && perfil.status === "aprovado") await entrar(); else render(); }
   else if (a === "ir-status" || a === "ir-setor") {
@@ -869,8 +886,8 @@ document.addEventListener("click", async ev => {
     } catch (e) { toast(msgDb(e)); }
   }
   else if (a === "exp-sit") {
-    const rows = [["Nº", "Equipamento", "Setor", "Tarefa", "Periodicidade (dias)", "Última execução", "Próxima", "Situação"]];
-    equip.forEach(e => { if (!e._rows.length) rows.push([e.numero, e.nome, e.setor || "", "", "", "", "", ST.sem.t]); e._rows.forEach(r => rows.push([e.numero, e.nome, e.setor || "", r.p.tarefa, r.dias, br(r.p.ultima), br(r.due), ST[r.st].t])); });
+    const rows = [["Nº", "Equipamento", "Marca", "Setor", "Tarefa", "Periodicidade (dias)", "Última execução", "Próxima", "Situação"]];
+    equip.forEach(e => { if (!e._rows.length) rows.push([e.numero, e.nome, e.marca || "", e.setor || "", "", "", "", "", ST.sem.t]); e._rows.forEach(r => rows.push([e.numero, e.nome, e.marca || "", e.setor || "", r.p.tarefa, r.dias, br(r.p.ultima), br(r.due), ST[r.st].t])); });
     baixar("situacao-planos", rows);
   }
   else if (a === "u-aprovar") mudarUsuario(d.id, { status: "aprovado", decidido_em: new Date().toISOString() }, "Conta aprovada");
@@ -881,6 +898,7 @@ document.addEventListener("click", async ev => {
 });
 document.addEventListener("change", ev => {
   const t = ev.target;
+  if (t.id === "e-sn") { const n = $("#e-num"); n.disabled = t.checked; n.required = !t.checked; if (t.checked) n.value = ""; $("#e-sn-dica").hidden = !t.checked; return; }
   if (t.id === "p-per") { $("#p-diasbox").hidden = t.value !== "x"; if (t.value === "x") $("#p-dias").focus(); }
   else if (t.id === "imp-plano") $("#imp-planobox").hidden = !t.checked;
   else if (t.id === "imp-file" && t.files && t.files[0]) t.files[0].text().then(txt => { $("#imp-txt").value = txt; previaImport(); }).catch(() => { $("#f-erro").textContent = "Não foi possível ler o ficheiro."; });

@@ -97,6 +97,7 @@ create table if not exists public.equipamentos (
   setor     text not null default '' check (char_length(setor) <= 80),
   criado_em timestamptz not null default now()
 );
+alter table public.equipamentos add column if not exists marca text not null default '' check (char_length(marca) <= 80);
 
 create table if not exists public.planos (
   id             uuid primary key default gen_random_uuid(),

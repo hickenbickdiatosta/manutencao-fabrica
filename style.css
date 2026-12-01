@@ -212,7 +212,8 @@ textarea.plain{font-family:var(--f-body);font-size:12.8px;line-height:1.45}
 .g-cab{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;margin-bottom:4px}
 .g-setor{color:var(--muted);font-size:9.6px}
 .g-tarefas{list-style:none;margin:0;padding:0 0 0 12px;border-left:2px solid var(--line)}
-.g-t{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:6px 0}
+.g-t{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:2px 0}
+.g-t .btn.sm{min-height:24px;padding:1px 10px}
 .g-tarefa{overflow-wrap:anywhere}
 .g-t .it-dir{flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 10px}
 @media (max-width:480px){.g-t{grid-template-columns:minmax(0,1fr)}.g-t .it-dir{justify-content:flex-start}}
@@ -269,3 +270,14 @@ textarea.plain{font-family:var(--f-body);font-size:12.8px;line-height:1.45}
 .folha .f-resp{color:#444;font-size:9.5px}
 .f-vazio{padding:24px 0;text-align:center;color:#555}
 #folha-imp[disabled]{opacity:.5;cursor:not-allowed}
+
+/* equipamento sem número: destaque até receber o número real */
+.sn{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--brand-soft);color:var(--brand-ink);border:1px solid var(--brand);font:600 8.8px/1.5 var(--f-body);letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;white-space:nowrap}
+tr:has(.sn){background:var(--brand-soft)}
+.aviso-sn{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;background:var(--brand-soft);border:1px solid var(--brand);border-left-width:4px;border-radius:6px;padding:8px 12px;margin-bottom:12px;color:var(--ink)}
+.aviso-sn[hidden]{display:none}
+.chk{display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer;font-weight:500}
+.chk input{width:16px;height:16px;accent-color:var(--brand);margin:0}
+.dica-sn{color:var(--brand-ink)}
+input:disabled{opacity:.55;cursor:not-allowed}
+.folha .sn{background:#fff;color:#000;border-color:#000}
