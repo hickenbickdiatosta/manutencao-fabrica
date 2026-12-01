@@ -4,6 +4,11 @@
 window.NOVIDADES = [
   {
     data: "2026-12-01",
+    titulo: "Novo ícone",
+    texto: "O separador do navegador passou a mostrar uma engrenagem laranja como ícone da aplicação."
+  },
+  {
+    data: "2026-12-01",
     titulo: "Imprimir só as manutenções escolhidas",
     texto: "Em Imprimir lista A4, aparece primeiro a lista de manutenções com uma caixa para marcar cada uma. Depois escolhe a quem atribuir o trabalho e só então vê a folha pronta a imprimir."
   },
