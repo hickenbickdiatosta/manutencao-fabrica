@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<script>try{var t=localStorage.getItem("pm-tema");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -26,6 +27,7 @@
       </nav>
       <div class="userbox">
         <div class="quem"><b id="u-nome"></b><span id="u-papel"></span></div>
+        <button class="tema" data-act="tema" type="button"></button>
         <button class="btn sm" data-act="sair">Sair</button>
       </div>
     </div>
@@ -87,6 +89,8 @@
     </section>
   </main>
 </div>
+
+<button class="tema tema-flutuante" data-act="tema" type="button"></button>
 
 <div class="ov" id="modal" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="m-titulo" tabindex="-1"></div></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
