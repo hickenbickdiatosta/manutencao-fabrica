@@ -38,6 +38,7 @@
     <div id="estado" class="estado" hidden></div>
 
     <section id="v-painel" hidden aria-label="Painel">
+      <div class="painel-ac"><button class="btn sm" data-act="folha" type="button">Imprimir lista A4</button></div>
       <div class="tiles" id="tiles"></div>
       <div class="grid2">
         <div class="panel"><div class="panel-h"><h2>Atrasadas</h2><span class="muted" id="n-atr"></span></div><ul class="lista" id="l-atr"></ul><div id="mais-atr"></div></div>
@@ -93,6 +94,7 @@
 <button class="tema tema-flutuante" data-act="tema" type="button"></button>
 
 <div class="ov" id="modal" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="m-titulo" tabindex="-1"></div></div>
+<div id="folha" class="folha" aria-hidden="true"></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>

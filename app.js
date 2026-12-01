@@ -33,6 +33,9 @@ let sb = null, user = null, perfil = null;
 let carregando = true, authView = "login", authMsg = null, reenviarEmail = "", erroGlobal = "", dadosOk = false;
 let equip = [], linhas = [], execs = [], execTotal = 0, ex30 = 0, usuarios = [], pendentes = 0;
 let novidadesChecadas = false;
+let equipa = [], colResp = true; // membros aprovados (para atribuir tarefas) e se a base de dados já tem a coluna responsavel_id
+const nomeResp = id => { const m = equipa.find(x => x.id === id); return m ? m.nome : ""; };
+const respCampo = p => colResp ? { responsavel_id: p.responsavel_id || null } : {};
 let modal = {}, ocupado = false, ultimoFoco = null, toastT = 0, setoresKey = "", execCarregando = false;
 const filtro = { q: "", setor: "", status: "", limite: 100 };
 const ABAS = ["painel", "equipamentos", "execucoes", "utilizadores"];
@@ -118,10 +121,12 @@ async function fetchAll(table, select, build) {
 }
 async function carregarDados() {
   try {
-    const [eq, pl] = await Promise.all([
-      fetchAll("equipamentos", "id,numero,nome,setor"),
-      fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio")
-    ]);
+    let pl;
+    const eqP = fetchAll("equipamentos", "id,numero,nome,setor");
+    try { pl = await fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio,responsavel_id"); colResp = true; }
+    catch (e) { if (e && (e.code === "42703" || /responsavel_id/.test(e.message || ""))) { colResp = false; pl = await fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio"); } else throw e; }
+    const eq = await eqP;
+    if (colResp) { const q = await sb.rpc("listar_equipa"); equipa = q.error || !q.data ? [] : q.data; } else equipa = [];
     const m = new Map();
     eq.forEach(e => { e.planos = []; m.set(e.id, e); });
     pl.forEach(p => { const e = m.get(p.equipamento_id); if (e) e.planos.push(p); });
@@ -345,13 +350,14 @@ function aoMudarRota() {
 
 /* ---------- painel ---------- */
 // Um equipamento por linha, com todas as suas tarefas pendentes (atrasadas e a vencer) por baixo.
+const respTxt = p => { const n = p.responsavel_id ? nomeResp(p.responsavel_id) : ""; return n ? '<small class="g-resp">Responsável: ' + esc(n) + "</small>" : ""; };
 function itemHtml(g) {
   const e = g.e;
   return '<li class="grupo"><div class="g-cab"><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + esc(e.numero) + "</button>" +
     '<span class="it-nome">' + esc(e.nome) + "</span>" + (e.setor ? '<span class="g-setor">' + esc(e.setor) + "</span>" : "") + '</div><ul class="g-tarefas">' +
     g.tarefas.map(r => {
       const c = ST[r.st].c;
-      return '<li class="g-t"><div class="g-tarefa">' + esc(r.p.tarefa) + '</div><div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
+      return '<li class="g-t"><div class="g-tarefa">' + esc(r.p.tarefa) + respTxt(r.p) + '</div><div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
         '<button class="btn sm" data-act="reg" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '">Registar</button></div></li>';
     }).join("") + "</ul></li>";
 }
@@ -386,6 +392,65 @@ function renderPainel() {
       '<div class="sbar" role="img" aria-label="' + o.atrasada + " atrasadas, " + o.vencer + " a vencer, " + o.ok + ' em dia"><i class="b" style="width:' + w(o.atrasada) + '%"></i><i class="w2" style="width:' + w(o.vencer) + '%"></i><i class="o" style="width:' + w(o.ok) + '%"></i></div></button>';
   }).join("") + (L.length > 12 ? '<div class="vazio-s">+ ' + (L.length - 12) + " setores com menos pendências</div>" : "");
 }
+
+/* ---------- folha A4 para imprimir ---------- */
+const folhaF = { per: "7", de: "", ate: "", setor: "", resp: "" };
+function folhaFiltrada() {
+  const h = hoje(), F = folhaF;
+  const lim = F.per === "7" ? 7 : F.per === "15" ? 15 : F.per === "30" ? 30 : null;
+  const grupos = equip.map(e => ({ e, tarefas: e._rows.filter(r => {
+    if (F.setor && (e.setor || "") !== (F.setor === "__sem" ? "" : F.setor)) return false;
+    if (F.resp === "__sem" ? r.p.responsavel_id : F.resp && r.p.responsavel_id !== F.resp) return false;
+    if (lim != null) return r.delta <= lim;
+    return (!F.de || r.due >= F.de) && (!F.ate || r.due <= F.ate);
+  }).sort((a, b) => a.delta - b.delta) })).filter(g => g.tarefas.length);
+  return grupos;
+}
+function folhaDescricao() {
+  const F = folhaF, p = [];
+  p.push(F.per === "7" ? "Atrasadas e a vencer em 7 dias" : F.per === "15" ? "Atrasadas e a vencer em 15 dias" : F.per === "30" ? "Atrasadas e a vencer em 30 dias" : "Prazo " + (F.de || F.ate ? (F.de ? "de " + br(F.de) : "") + (F.ate ? " até " + br(F.ate) : "") : "qualquer"));
+  if (F.setor) p.push("Setor: " + (F.setor === "__sem" ? "sem setor" : F.setor));
+  if (F.resp) p.push("Responsável: " + (F.resp === "__sem" ? "sem atribuição" : nomeResp(F.resp) || "—"));
+  return p.join(" · ");
+}
+function folhaHtml() {
+  const grupos = folhaFiltrada();
+  const nTar = grupos.reduce((n, g) => n + g.tarefas.length, 0);
+  const porSetor = {};
+  grupos.forEach(g => { (porSetor[g.e.setor || ""] || (porSetor[g.e.setor || ""] = [])).push(g); });
+  const setores = Object.keys(porSetor).sort((x, y) => (x === "") - (y === "") || x.localeCompare(y, "pt"));
+  const blocos = setores.map(s => {
+    const L = porSetor[s].sort((x, y) => x.e.numero.localeCompare(y.e.numero, "pt", { numeric: true }));
+    return '<section class="f-setor"><h3>' + esc(s || "Sem setor") + "</h3>" + L.map(g =>
+      '<div class="f-eq"><div class="f-eq-cab"><b class="mono">' + esc(g.e.numero) + "</b> " + esc(g.e.nome) + "</div>" +
+      '<ul class="f-tar">' + g.tarefas.map(r => { const n = r.p.responsavel_id ? nomeResp(r.p.responsavel_id) : "";
+        return '<li><i class="f-cx"></i><span class="f-t">' + esc(r.p.tarefa) + (n ? '<small class="f-resp"> · ' + esc(n) + "</small>" : "") + '</span><span class="f-p' + (r.st === "atrasada" ? " f-atr" : "") + '">' +
+        (r.st === "atrasada" ? "ATRASADA · " : "") + (r.delta < 0 ? "venceu " : "vence ") + br(r.due) + "</span></li>"; }).join("") + "</ul>" +
+      '<div class="f-ass"><div class="f-com"><span>Comentário</span></div><div class="f-sig"><span>Assinatura</span></div><div class="f-dt"><span>Data</span></div></div></div>'
+    ).join("") + "</section>";
+  }).join("");
+  return { n: grupos.length, html: '<div class="f-cab"><div><h2>Manutenções pendentes</h2><div class="f-sub">Diatosta · ' + esc(folhaDescricao()) + '</div></div>' +
+    '<div class="f-meta">Impresso em ' + br(hoje()) + "<br>por " + esc(perfil.nome || perfil.email) + "<br><b>" + grupos.length + (grupos.length === 1 ? " equipamento" : " equipamentos") + " · " + nTar + (nTar === 1 ? " tarefa" : " tarefas") + "</b></div></div>" +
+    (blocos || '<p class="f-vazio">Nenhuma manutenção corresponde a estes filtros.</p>') };
+}
+function folhaCorpo() { const f = folhaHtml(); $("#folha").innerHTML = f.html; const c = $("#folha-corpo"); if (c) c.innerHTML = f.html; const b = $("#folha-imp"); if (b) b.disabled = !f.n; }
+function modalFolha() {
+  const F = folhaF, setores = [...new Set(equip.map(e => e.setor || "").filter(Boolean))].sort((x, y) => x.localeCompare(y, "pt"));
+  const op = (v, t, sel) => '<option value="' + esc(v) + '"' + (sel === v ? " selected" : "") + ">" + esc(t) + "</option>";
+  abrir('<header class="mh"><div><h2 id="m-titulo">Imprimir lista A4</h2><div class="muted">Escolha o que entra na folha. A pré-visualização atualiza-se sozinha.</div></div><div class="mh-ac"><button class="btn pri sm" id="folha-imp" data-act="imprimir" autofocus>Imprimir</button><button class="btn sm" data-act="fechar">Fechar</button></div></header>' +
+    '<div class="f-filtros"><div class="fld"><label for="ff-per">Período</label><select id="ff-per" data-ff="per">' + op("7", "Atrasadas e a vencer em 7 dias", F.per) + op("15", "Atrasadas e a vencer em 15 dias", F.per) + op("30", "Atrasadas e a vencer em 30 dias", F.per) + op("x", "Intervalo de datas…", F.per) + "</select></div>" +
+    '<div class="fld" id="ff-datas"' + (F.per === "x" ? "" : " hidden") + '><label for="ff-de">Prazo entre</label><div class="f-datas"><input id="ff-de" type="date" data-ff="de" value="' + esc(F.de) + '"><span>e</span><input id="ff-ate" type="date" data-ff="ate" value="' + esc(F.ate) + '"></div></div>' +
+    '<div class="fld"><label for="ff-setor">Local na fábrica (setor)</label><select id="ff-setor" data-ff="setor">' + op("", "Todos os setores", F.setor) + setores.map(s => op(s, s, F.setor)).join("") + op("__sem", "(sem setor)", F.setor) + "</select></div>" +
+    (colResp ? '<div class="fld"><label for="ff-resp">Responsável</label><select id="ff-resp" data-ff="resp">' + op("", "Toda a equipa", F.resp) + equipa.map(m => op(m.id, m.nome, F.resp)).join("") + op("__sem", "Sem responsável", F.resp) + "</select></div>" : "") + "</div>" +
+    '<div class="folha-prev folha" id="folha-corpo"></div>', { tipo: "folha" });
+  $("#sheet").classList.add("larga"); folhaCorpo();
+}
+document.addEventListener("change", ev => {
+  const k = ev.target && ev.target.dataset && ev.target.dataset.ff; if (!k || modal.tipo !== "folha") return;
+  folhaF[k] = ev.target.value;
+  if (k === "per") $("#ff-datas").hidden = folhaF.per !== "x";
+  folhaCorpo();
+});
 
 /* ---------- equipamentos ---------- */
 function listaFiltrada() {
@@ -464,7 +529,7 @@ function abrir(html, opts) {
 }
 function fechar() {
   if (ocupado) return;
-  modal = {}; $("#modal").hidden = true; $("#sheet").innerHTML = ""; document.body.style.overflow = "";
+  modal = {}; $("#sheet").className = "sheet"; $("#modal").hidden = true; $("#sheet").innerHTML = ""; document.body.style.overflow = "";
   if (ultimoFoco && document.contains(ultimoFoco) && ultimoFoco.focus) ultimoFoco.focus();
 }
 function voltar() { if (modal.origem && modal.origem.tipo === "detalhe") modalDetalhe(modal.origem.id); else fechar(); }
@@ -478,6 +543,7 @@ function planoCampos(p, obrig) {
   return '<div class="fld"><label for="p-tarefa">Tarefa de manutenção' + (obrig ? "" : " (opcional)") + '</label><input id="p-tarefa" type="text" maxlength="200" value="' + esc(p.tarefa || "") + '" placeholder="Ex.: lubrificar rolamentos e verificar correias"></div>' +
     '<div class="row2"><div class="fld"><label for="p-per">Repetir</label><select id="p-per">' + sel + "</select></div>" +
     '<div class="fld" id="p-diasbox"' + (custom ? "" : " hidden") + '><label for="p-dias">A cada quantos dias</label><input id="p-dias" type="number" min="1" max="3650" inputmode="numeric" value="' + (custom ? p.dias : "") + '"></div></div>' +
+    (colResp ? '<div class="fld"><label for="p-resp">Responsável</label><select id="p-resp"><option value="">Ninguém atribuído</option>' + equipa.map(m => '<option value="' + esc(m.id) + '"' + (p.responsavel_id === m.id ? " selected" : "") + ">" + esc(m.nome) + "</option>").join("") + "</select></div>" : "") +
     '<div class="fld"><label for="p-ultima">Última vez que foi feita</label><input id="p-ultima" type="date" value="' + esc(p.ultima || "") + '" max="' + hoje() + '"><div class="dica">Em branco: a manutenção fica para fazer já (vence hoje).</div></div>';
 }
 function lerPlano(obrig) {
@@ -487,7 +553,8 @@ function lerPlano(obrig) {
   if (!(dias >= 1 && dias <= 3650)) return { erro: "Indique um intervalo entre 1 e 3650 dias." };
   const ultima = $("#p-ultima").value || null;
   if (ultima && (!DATA_RE.test(ultima) || ultima > hoje())) return { erro: "A data da última execução não pode ser no futuro." };
-  return { plano: { tarefa, dias, ultima } };
+  const rs = $("#p-resp");
+  return { plano: { tarefa, dias, ultima, responsavel_id: rs && rs.value ? rs.value : null } };
 }
 
 /* ---------- detalhe do equipamento ---------- */
@@ -501,7 +568,7 @@ function renderDetalhe() {
   if (!e) { box.innerHTML = '<header class="mh"><h2 id="m-titulo">Equipamento não encontrado</h2></header><p class="muted">Pode ter sido apagado por outra pessoa.</p><div class="acoes"><button class="btn" data-act="fechar">Fechar</button></div>'; return; }
   const planos = e._rows.length ? e._rows.map(r => {
     const c = ST[r.st].c;
-    return '<li class="plano"><div><div class="pl-t">' + esc(r.p.tarefa) + '</div><div class="pl-s">' + esc(nomePeriodo(r.dias)) + " · última: " + br(r.p.ultima) + " · próxima: " + br(r.due) + "</div></div>" +
+    return '<li class="plano"><div><div class="pl-t">' + esc(r.p.tarefa) + '</div><div class="pl-s">' + esc(nomePeriodo(r.dias)) + " · última: " + br(r.p.ultima) + " · próxima: " + br(r.due) + (r.p.responsavel_id && nomeResp(r.p.responsavel_id) ? " · responsável: " + esc(nomeResp(r.p.responsavel_id)) : "") + "</div></div>" +
       '<div class="pl-st">' + pill(r.st) + '<span class="c-' + c + '">' + rel(r.delta) + "</span></div>" +
       '<div class="pl-ac"><button class="btn pri sm" data-act="reg" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '" data-volta="1">Registar execução</button>' +
       '<button class="btn sm" data-act="editar-plano" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '">Editar</button>' +
@@ -614,7 +681,7 @@ async function executarImport() {
       if (error) throw error;
       if (base) {
         const novos = new Set(lote.filter(i => !i.existe).map(i => i.numero));
-        const planos = data.filter(d => novos.has(d.numero)).map(d => ({ equipamento_id: d.id, tarefa: base.tarefa, dias: base.dias, ultima: base.ultima, inicio: hoje() }));
+        const planos = data.filter(d => novos.has(d.numero)).map(d => ({ equipamento_id: d.id, tarefa: base.tarefa, dias: base.dias, ultima: base.ultima, inicio: hoje(), ...respCampo(base) }));
         if (planos.length) { const r2 = await sb.from("planos").insert(planos); if (r2.error) throw r2.error; }
       }
       feitos += lote.length; atualizaProg(feitos, itens.length);
@@ -640,7 +707,7 @@ async function executarLote() {
   let feitos = 0, falha = "";
   try {
     for (const lote of chunks(alvo, 500)) {
-      const rows = lote.map(e => ({ equipamento_id: e.id, tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, inicio: hoje() }));
+      const rows = lote.map(e => ({ equipamento_id: e.id, tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, inicio: hoje(), ...respCampo(r.plano) }));
       const { error } = await sb.from("planos").insert(rows);
       if (error) throw error;
       feitos += lote.length; atualizaProg(feitos, alvo.length);
@@ -716,7 +783,7 @@ document.addEventListener("submit", async ev => {
       const r = await sb.from("equipamentos").insert({ numero, nome, setor }).select("id").single();
       if (r.error) return r;
       novoId = r.data.id;
-      if (plano) return sb.from("planos").insert({ equipamento_id: novoId, tarefa: plano.tarefa, dias: plano.dias, ultima: plano.ultima, inicio: hoje() });
+      if (plano) return sb.from("planos").insert({ equipamento_id: novoId, tarefa: plano.tarefa, dias: plano.dias, ultima: plano.ultima, inicio: hoje(), ...respCampo(plano) });
       return r;
     });
     btn.disabled = false;
@@ -726,8 +793,8 @@ document.addEventListener("submit", async ev => {
     const r = lerPlano(true); if (r.erro) return falha(r.erro);
     btn.disabled = true;
     const ok = await gravar(() => f.dataset.plano
-      ? sb.from("planos").update({ tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima }).eq("id", f.dataset.plano)
-      : sb.from("planos").insert({ equipamento_id: e.id, tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, inicio: hoje() }));
+      ? sb.from("planos").update({ tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, ...respCampo(r.plano) }).eq("id", f.dataset.plano)
+      : sb.from("planos").insert({ equipamento_id: e.id, tarefa: r.plano.tarefa, dias: r.plano.dias, ultima: r.plano.ultima, inicio: hoje(), ...respCampo(r.plano) }));
     btn.disabled = false;
     if (ok) { toast("Plano guardado"); await carregarDados(); voltar(); }
   } else if (f.id === "f-lote") executarLote();
@@ -773,6 +840,8 @@ document.addEventListener("click", async ev => {
   else if (a === "editar-plano") modalPlano(d.eq, d.plano);
   else if (a === "importar") modalImportar();
   else if (a === "lote") modalLote();
+  else if (a === "folha") modalFolha();
+  else if (a === "imprimir") window.print();
   else if (a === "fechar") fechar();
   else if (a === "voltar") voltar();
   else if (a === "mais") { filtro.limite += 100; renderEquip(); }

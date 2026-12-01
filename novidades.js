@@ -4,6 +4,16 @@
 window.NOVIDADES = [
   {
     data: "2026-12-01",
+    titulo: "Tarefas atribuídas à equipa",
+    texto: "Cada tarefa de manutenção pode ter um responsável, escolhido entre os membros da equipa. O responsável aparece no painel, no equipamento e na folha impressa."
+  },
+  {
+    data: "2026-12-01",
+    titulo: "Imprimir lista para a ronda",
+    texto: "No Painel há o botão Imprimir lista A4: uma folha com as manutenções pendentes, por setor, com comentário e assinatura para cada equipamento. Pode filtrar por período, por setor e por responsável."
+  },
+  {
+    data: "2026-12-01",
     titulo: "Toques da cor Diatosta",
     texto: "A aplicação ganhou pequenos detalhes em laranja, a cor da marca: na barra superior, no separador ativo e nos ecrãs de entrada. O resto do visual mantém-se."
   },
