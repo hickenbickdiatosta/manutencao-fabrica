@@ -344,12 +344,16 @@ function aoMudarRota() {
 }
 
 /* ---------- painel ---------- */
-function itemHtml(r) {
-  const c = ST[r.st].c;
-  return '<li class="item"><button class="link mono" data-act="abrir-eq" data-id="' + esc(r.e.id) + '">' + esc(r.e.numero) + "</button>" +
-    '<div><div class="it-nome">' + esc(r.e.nome) + '</div><div class="it-tarefa">' + esc(r.p.tarefa) + "</div></div>" +
-    '<div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
-    '<button class="btn sm" data-act="reg" data-eq="' + esc(r.e.id) + '" data-plano="' + esc(r.p.id) + '">Registar</button></div></li>';
+// Um equipamento por linha, com todas as suas tarefas pendentes (atrasadas e a vencer) por baixo.
+function itemHtml(g) {
+  const e = g.e;
+  return '<li class="grupo"><div class="g-cab"><button class="link mono" data-act="abrir-eq" data-id="' + esc(e.id) + '">' + esc(e.numero) + "</button>" +
+    '<span class="it-nome">' + esc(e.nome) + "</span>" + (e.setor ? '<span class="g-setor">' + esc(e.setor) + "</span>" : "") + '</div><ul class="g-tarefas">' +
+    g.tarefas.map(r => {
+      const c = ST[r.st].c;
+      return '<li class="g-t"><div class="g-tarefa">' + esc(r.p.tarefa) + '</div><div class="it-dir"><span class="c-' + c + '"><b>' + rel(r.delta) + "</b></span><small>" + (r.delta < 0 ? "venceu" : "vence") + " " + br(r.due) + "</small>" +
+        '<button class="btn sm" data-act="reg" data-eq="' + esc(e.id) + '" data-plano="' + esc(r.p.id) + '">Registar</button></div></li>';
+    }).join("") + "</ul></li>";
 }
 function renderPainel() {
   const c = { atrasada: 0, vencer: 0, ok: 0 }, total = linhas.length;
@@ -361,12 +365,16 @@ function renderPainel() {
     tile("A vencer", c.vencer, "warn", "nos próximos 7 dias", "vencer") +
     tile("Em dia", c.ok, "ok", "de " + total + " planos ativos", "ok") +
     '<div class="tile"><div class="lab">Cumprimento</div><div class="num">' + (pct == null ? "—" : pct + "%") + '</div><div class="sub">planos sem atraso · ' + ex30 + (ex30 === 1 ? " execução" : " execuções") + " em 30 dias" + (sem ? " · " + sem + " equip. sem plano" : "") + '</div><div class="meter"><i style="width:' + (pct || 0) + '%"></i></div></div>';
-  const atr = linhas.filter(r => r.st === "atrasada").sort((a, b) => a.delta - b.delta);
-  const ven = linhas.filter(r => r.st === "vencer").sort((a, b) => a.delta - b.delta);
-  $("#n-atr").textContent = atr.length ? atr.length + " no total" : "";
-  $("#n-ven").textContent = ven.length ? ven.length + " no total" : "";
+  // Cada equipamento aparece uma só vez, na lista da sua situação mais grave, com todas as tarefas pendentes.
+  const pend = equip.filter(e => e._pior === "atrasada" || e._pior === "vencer")
+    .map(e => ({ e, tarefas: e._rows.filter(r => r.st !== "ok").sort((a, b) => a.delta - b.delta) }))
+    .sort((a, b) => a.tarefas[0].delta - b.tarefas[0].delta || a.e.numero.localeCompare(b.e.numero, "pt", { numeric: true }));
+  const atr = pend.filter(g => g.e._pior === "atrasada"), ven = pend.filter(g => g.e._pior === "vencer");
+  const nEq = n => n + (n === 1 ? " equipamento" : " equipamentos");
+  $("#n-atr").textContent = atr.length ? nEq(atr.length) : "";
+  $("#n-ven").textContent = ven.length ? nEq(ven.length) : "";
   $("#l-atr").innerHTML = atr.length ? atr.slice(0, 10).map(itemHtml).join("") : '<li class="vazio-s">Nenhuma manutenção atrasada.</li>';
-  $("#mais-atr").innerHTML = atr.length > 10 ? '<div class="mais"><button class="btn sm" data-act="ir-status" data-st="atrasada">Ver as ' + atr.length + " atrasadas</button></div>" : "";
+  $("#mais-atr").innerHTML = atr.length > 10 ? '<div class="mais"><button class="btn sm" data-act="ir-status" data-st="atrasada">Ver os ' + atr.length + " equipamentos atrasados</button></div>" : "";
   $("#l-ven").innerHTML = ven.length ? ven.slice(0, 10).map(itemHtml).join("") : '<li class="vazio-s">Nada vence nos próximos 7 dias.</li>';
   const m = {};
   linhas.forEach(r => { const s = r.e.setor || ""; const o = m[s] || (m[s] = { s, atrasada: 0, vencer: 0, ok: 0, t: 0 }); o[r.st]++; o.t++; });

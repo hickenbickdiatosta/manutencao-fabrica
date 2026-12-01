@@ -4,6 +4,16 @@
 window.NOVIDADES = [
   {
     data: "2026-12-01",
+    titulo: "Toques da cor Diatosta",
+    texto: "A aplicação ganhou pequenos detalhes em laranja, a cor da marca: na barra superior, no separador ativo e nos ecrãs de entrada. O resto do visual mantém-se."
+  },
+  {
+    data: "2026-12-01",
+    titulo: "Equipamento só aparece uma vez no painel",
+    texto: "No painel, um equipamento com várias manutenções pendentes aparece agora uma só vez, com todas as tarefas pendentes listadas por baixo, cada uma com o seu prazo e o botão Registar."
+  },
+  {
+    data: "2026-12-01",
     titulo: "Novidades ao entrar",
     texto: "Ao entrar, passa a ver aqui um resumo das melhorias feitas na aplicação. A mensagem aparece uma vez e só volta ao fim de 15 dias, com o que mudou nesse período."
   },

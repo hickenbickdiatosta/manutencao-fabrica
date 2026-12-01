@@ -3,6 +3,7 @@
 :root{
   --bg:#f2f4f6; --surface:#ffffff; --surface-2:#e9eef2; --ink:#16202a; --muted:#566574; --line:#d5dce3;
   --accent:#1d5ea8; --accent-ink:#ffffff;
+  --brand:#ef8929; --brand-ink:#a65a0c; --brand-soft:#fdf0e1;
   --ok:#1b7a4b; --ok-soft:#dff2e7; --warn:#935500; --warn-soft:#fbebcc; --bad:#b82c25; --bad-soft:#fbe0de;
   --f-head:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
   --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -15,6 +16,7 @@
   :root:not([data-theme="light"]){
     --bg:#11161b; --surface:#192027; --surface-2:#222b34; --ink:#e7edf2; --muted:#95a3b0; --line:#2d3944;
     --accent:#6aa9ec; --accent-ink:#0b1620;
+    --brand:#f29a41; --brand-ink:#f5a85a; --brand-soft:#33261a;
     --ok:#4cc58a; --ok-soft:#163325; --warn:#e8a63c; --warn-soft:#38290f; --bad:#ff7c73; --bad-soft:#3d1b19;
     --shadow:0 14px 44px rgba(0,0,0,.6); color-scheme:dark;
   }
@@ -22,6 +24,7 @@
 :root[data-theme="dark"]{
     --bg:#11161b; --surface:#192027; --surface-2:#222b34; --ink:#e7edf2; --muted:#95a3b0; --line:#2d3944;
     --accent:#6aa9ec; --accent-ink:#0b1620;
+    --brand:#f29a41; --brand-ink:#f5a85a; --brand-soft:#33261a;
     --ok:#4cc58a; --ok-soft:#163325; --warn:#e8a63c; --warn-soft:#38290f; --bad:#ff7c73; --bad-soft:#3d1b19;
     --shadow:0 14px 44px rgba(0,0,0,.6); color-scheme:dark;
 }
@@ -41,13 +44,13 @@ h3{font-size:12px;line-height:1.3;margin:20px 0 8px}
 [hidden]{display:none!important}
 
 /* barra superior */
-.top{position:sticky;top:0;z-index:11;background:var(--surface);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px)}
+.top{position:sticky;top:0;z-index:11;background:var(--surface);border-top:3px solid var(--brand);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px)}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 24px;padding-top:10px}
 .brand{font:600 16px/1 var(--f-head);letter-spacing:.01em;color:var(--ink);text-decoration:none;padding-bottom:10px}
 .tabs{display:flex;gap:4px;flex:1 1 auto;min-width:0;overflow-x:auto}
 .tabs a{display:inline-flex;align-items:center;gap:6px;padding:8px 12px 10px;color:var(--muted);text-decoration:none;font-weight:500;border-bottom:3px solid transparent;white-space:nowrap}
 .tabs a:hover{color:var(--ink)}
-.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--brand)}
 .cnt{font-family:var(--f-mono);font-size:9.6px;color:var(--muted)}
 .badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--bad);color:#fff;font:600 9.6px/1 var(--f-mono)}
 .userbox{display:flex;align-items:center;gap:10px;padding-bottom:10px;margin-left:auto;min-width:0}
@@ -60,8 +63,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 
 /* ecrã central: entrar, registar, aguardar aprovação */
 .central{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:calc(24px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
-.card{width:min(440px,100%);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:28px 24px;box-shadow:var(--shadow);min-width:0}
-.card .marca{font:600 10.4px/1 var(--f-head);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:14px}
+.card{width:min(440px,100%);background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--brand);border-radius:10px;padding:28px 24px;box-shadow:var(--shadow);min-width:0}
+.card .marca{font:600 10.4px/1 var(--f-head);letter-spacing:.12em;text-transform:uppercase;color:var(--brand-ink);margin-bottom:14px}
 .card h1{margin-bottom:6px}
 .card p{margin:0 0 14px;color:var(--muted);overflow-wrap:anywhere}
 .card .links{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:16px;justify-content:space-between}
@@ -200,3 +203,22 @@ textarea.plain{font-family:var(--f-body);font-size:12.8px;line-height:1.45}
 .novidades li{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .novidades li:first-child{border-top:0}
 .novidades .mono{color:var(--muted);font-size:9.6px}
+
+/* painel: equipamento com as suas tarefas pendentes */
+.lista .grupo{padding:10px 0;border-top:1px solid var(--line)}
+.lista .grupo:first-child{border-top:0}
+.g-cab{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;margin-bottom:4px}
+.g-setor{color:var(--muted);font-size:9.6px}
+.g-tarefas{list-style:none;margin:0;padding:0 0 0 12px;border-left:2px solid var(--line)}
+.g-t{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:6px 0}
+.g-tarefa{overflow-wrap:anywhere}
+.g-t .it-dir{flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 10px}
+@media (max-width:480px){.g-t{grid-template-columns:minmax(0,1fr)}.g-t .it-dir{justify-content:flex-start}}
+
+/* Detalhes na cor da marca (laranja Diatosta): só pormenores, o resto do visual mantém-se. */
+.brand::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--brand);margin-right:8px;vertical-align:1px}
+.tile:hover{border-color:var(--brand)}
+.btn.pri:focus-visible,.btn:focus-visible{outline-color:var(--brand)}
+.tabs a:hover{border-bottom-color:var(--brand-soft)}
+.prog i{background:var(--brand)}
+::selection{background:var(--brand-soft)}
