@@ -15,6 +15,16 @@ create table if not exists public.profiles (
   decidido_em timestamptz
 );
 
+-- Novidades ao entrar: dia em que a conta viu a mensagem pela última vez.
+alter table public.profiles add column if not exists novidades_visto_em date;
+
+create or replace function public.marcar_novidades_vistas() returns void
+language sql security definer set search_path = '' as $$
+  update public.profiles set novidades_visto_em = current_date where id = auth.uid();
+$$;
+revoke all on function public.marcar_novidades_vistas() from public, anon;
+grant execute on function public.marcar_novidades_vistas() to authenticated;
+
 -- ---------- Funções auxiliares (usadas pelas regras de acesso) ----------
 create or replace function public.is_approved() returns boolean
 language sql stable security definer set search_path = '' as $$

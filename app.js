@@ -32,6 +32,7 @@ const CFG_OK = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
 let sb = null, user = null, perfil = null;
 let carregando = true, authView = "login", authMsg = null, reenviarEmail = "", erroGlobal = "", dadosOk = false;
 let equip = [], linhas = [], execs = [], execTotal = 0, ex30 = 0, usuarios = [], pendentes = 0;
+let novidadesChecadas = false;
 let modal = {}, ocupado = false, ultimoFoco = null, toastT = 0, setoresKey = "", execCarregando = false;
 const filtro = { q: "", setor: "", status: "", limite: 100 };
 const ABAS = ["painel", "equipamentos", "execucoes", "utilizadores"];
@@ -168,6 +169,7 @@ async function onAuth(ev, session) {
   if (ev === "PASSWORD_RECOVERY") { user = session ? session.user : null; authView = "reset"; carregando = false; render(); return; }
   if (ev === "SIGNED_OUT" || !session) {
     user = null; perfil = null; equip = []; dadosOk = false; carregando = false;
+    novidadesChecadas = false;
     if (authView !== "enviado" && authView !== "esqueci" && authView !== "registo") authView = "login";
     render(); return;
   }
@@ -186,6 +188,7 @@ async function entrar() {
     carregarPendentes();
     if (rota() === "execucoes") carregarExec();
     if (rota() === "utilizadores" && perfil.is_admin) carregarUsuarios();
+    mostrarNovidades();
   } else render();
 }
 function redirecionamento() { return location.origin + location.pathname; }
@@ -215,6 +218,38 @@ async function definirNovaSenha(senha) {
   perfil = null;
   const { data } = await sb.auth.getSession();
   if (data.session) { user = data.session.user; await entrar(); } else render();
+}
+
+/* ====================== novidades ao entrar ====================== */
+const PERIODO_NOVIDADES = 15; // dias entre duas mensagens
+async function lerVistoNovidades() {
+  // Dia em que esta conta viu a mensagem pela última vez. Se o banco ainda não tem a coluna, usa o navegador.
+  try {
+    const r = await sb.from("profiles").select("novidades_visto_em").eq("id", user.id).maybeSingle();
+    if (!r.error && r.data) return r.data.novidades_visto_em || null;
+  } catch (e) {}
+  return lsGet("pm-novidades-visto:" + user.id) || null;
+}
+async function gravarVistoNovidades(dia) {
+  lsSet("pm-novidades-visto:" + user.id, dia);
+  try { await sb.rpc("marcar_novidades_vistas"); } catch (e) {}
+}
+async function mostrarNovidades() {
+  if (novidadesChecadas || modal.aberto || !perfil || perfil.status !== "aprovado") return;
+  novidadesChecadas = true;
+  const h = hoje();
+  let visto = await lerVistoNovidades();
+  if (visto && !DATA_RE.test(visto)) visto = null;
+  if (visto && diffDias(h, visto) < PERIODO_NOVIDADES) return;
+  const desde = visto || somar(h, -PERIODO_NOVIDADES);
+  const itens = (window.NOVIDADES || []).filter(n => n && DATA_RE.test(n.data || "") && n.data <= h && n.data > desde)
+    .sort((x, y) => y.data.localeCompare(x.data));
+  if (!itens.length || modal.aberto) return;
+  await gravarVistoNovidades(h);
+  abrir('<header class="mh"><div><span class="mono">' + (visto ? "Desde " + br(visto) : "Últimos " + PERIODO_NOVIDADES + " dias") + '</span><h2 id="m-titulo">Novidades da aplicação</h2></div></header>' +
+    '<p class="muted" style="margin:0 0 6px">Resumo das melhorias feitas neste período.</p><ul class="novidades">' +
+    itens.map(n => '<li><span class="mono">' + br(n.data) + "</span><b>" + esc(n.titulo) + "</b><div>" + esc(n.texto) + "</div></li>").join("") +
+    '</ul><div class="acoes"><button class="btn pri" data-act="fechar" autofocus>Entendi</button></div>', { tipo: "novidades" });
 }
 
 /* ====================== ecrãs centrais ====================== */
