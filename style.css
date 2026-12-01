@@ -281,3 +281,21 @@ tr:has(.sn){background:var(--brand-soft)}
 .dica-sn{color:var(--brand-ink)}
 input:disabled{opacity:.55;cursor:not-allowed}
 .folha .sn{background:#fff;color:#000;border-color:#000}
+
+/* folha: escolha das manutenções */
+.fs-barra{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.fs-bt{display:flex;gap:6px}
+.fs-lista{margin-top:8px;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.fs-setor{position:sticky;top:0;z-index:1;padding:5px 10px;background:var(--surface-2);border-left:4px solid var(--brand);font:600 10.4px/1 var(--f-head);letter-spacing:.08em;text-transform:uppercase}
+.fs-eq{border-bottom:1px solid var(--line);padding:4px 0}
+.fs-eq:last-child{border-bottom:0}
+.fs-cab,.fs-t{display:flex;align-items:center;gap:8px;padding:4px 10px;cursor:pointer;min-width:0}
+.fs-cab{font-weight:500}
+.fs-cab small,.fs-t small{color:var(--muted);font-size:9.6px}
+.fs-t{padding-left:32px}
+.fs-t:hover,.fs-cab:hover{background:var(--surface-2)}
+.fs-n{flex:1;min-width:0;overflow-wrap:anywhere}
+.fs-n small{display:block}
+.fs-lista input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--brand)}
+.fs-nada{padding:20px;text-align:center;margin:0}
+@media (max-width:480px){.fs-t{flex-wrap:wrap;padding-left:30px}}

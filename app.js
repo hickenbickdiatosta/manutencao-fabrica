@@ -402,63 +402,113 @@ function renderPainel() {
   }).join("") + (L.length > 12 ? '<div class="vazio-s">+ ' + (L.length - 12) + " setores com menos pendências</div>" : "");
 }
 
-/* ---------- folha A4 para imprimir ---------- */
+/* ---------- folha A4 para imprimir: 1) escolher tarefas  2) atribuir  3) pré-visualizar e imprimir ---------- */
 const folhaF = { per: "7", de: "", ate: "", setor: "", resp: "" };
+let folhaSel = new Set(), folhaDest = "";
+const ordemTar = (a, b) => a.delta - b.delta;
 function folhaFiltrada() {
   const h = hoje(), F = folhaF;
   const lim = F.per === "7" ? 7 : F.per === "15" ? 15 : F.per === "30" ? 30 : null;
-  const grupos = equip.map(e => ({ e, tarefas: e._rows.filter(r => {
+  return equip.map(e => ({ e, tarefas: e._rows.filter(r => {
     if (F.setor && (e.setor || "") !== (F.setor === "__sem" ? "" : F.setor)) return false;
     if (F.resp === "__sem" ? r.p.responsavel_id : F.resp && r.p.responsavel_id !== F.resp) return false;
     if (lim != null) return r.delta <= lim;
     return (!F.de || r.due >= F.de) && (!F.ate || r.due <= F.ate);
-  }).sort((a, b) => a.delta - b.delta) })).filter(g => g.tarefas.length);
-  return grupos;
+  }).sort(ordemTar) })).filter(g => g.tarefas.length);
 }
-function folhaDescricao() {
-  const F = folhaF, p = [];
-  p.push(F.per === "7" ? "Atrasadas e a vencer em 7 dias" : F.per === "15" ? "Atrasadas e a vencer em 15 dias" : F.per === "30" ? "Atrasadas e a vencer em 30 dias" : "Prazo " + (F.de || F.ate ? (F.de ? "de " + br(F.de) : "") + (F.ate ? " até " + br(F.ate) : "") : "qualquer"));
-  if (F.setor) p.push("Setor: " + (F.setor === "__sem" ? "sem setor" : F.setor));
-  if (F.resp) p.push("Responsável: " + (F.resp === "__sem" ? "sem atribuição" : nomeResp(F.resp) || "—"));
-  return p.join(" · ");
+const folhaEscolhidas = () => equip.map(e => ({ e, tarefas: e._rows.filter(r => folhaSel.has(r.p.id)).sort(ordemTar) })).filter(g => g.tarefas.length);
+function porSetorOrdenado(grupos) {
+  const m = {};
+  grupos.forEach(g => { (m[g.e.setor || ""] || (m[g.e.setor || ""] = [])).push(g); });
+  return Object.keys(m).sort((x, y) => (x === "") - (y === "") || x.localeCompare(y, "pt")).map(s => ({ s, L: m[s].sort((x, y) => x.e.numero.localeCompare(y.e.numero, "pt", { numeric: true })) }));
 }
-function folhaHtml() {
-  const grupos = folhaFiltrada();
+function folhaHtml(grupos) {
   const nTar = grupos.reduce((n, g) => n + g.tarefas.length, 0);
-  const porSetor = {};
-  grupos.forEach(g => { (porSetor[g.e.setor || ""] || (porSetor[g.e.setor || ""] = [])).push(g); });
-  const setores = Object.keys(porSetor).sort((x, y) => (x === "") - (y === "") || x.localeCompare(y, "pt"));
-  const blocos = setores.map(s => {
-    const L = porSetor[s].sort((x, y) => x.e.numero.localeCompare(y.e.numero, "pt", { numeric: true }));
-    return '<section class="f-setor"><h3>' + esc(s || "Sem setor") + "</h3>" + L.map(g =>
+  const blocos = porSetorOrdenado(grupos).map(({ s, L }) =>
+    '<section class="f-setor"><h3>' + esc(s || "Sem setor") + "</h3>" + L.map(g =>
       '<div class="f-eq"><div class="f-eq-cab"><b class="mono">' + numHtml(g.e.numero) + "</b> " + esc(g.e.nome) + (g.e.marca ? '<small class="f-resp"> · ' + esc(g.e.marca) + "</small>" : "") + "</div>" +
       '<ul class="f-tar">' + g.tarefas.map(r => { const n = r.p.responsavel_id ? nomeResp(r.p.responsavel_id) : "";
         return '<li><i class="f-cx"></i><span class="f-t">' + esc(r.p.tarefa) + (n ? '<small class="f-resp"> · ' + esc(n) + "</small>" : "") + '</span><span class="f-p' + (r.st === "atrasada" ? " f-atr" : "") + '">' +
         (r.st === "atrasada" ? "ATRASADA · " : "") + (r.delta < 0 ? "venceu " : "vence ") + br(r.due) + "</span></li>"; }).join("") + "</ul>" +
       '<div class="f-ass"><div class="f-com"><span>Comentário</span></div><div class="f-sig"><span>Assinatura</span></div><div class="f-dt"><span>Data</span></div></div></div>'
-    ).join("") + "</section>";
-  }).join("");
-  return { n: grupos.length, html: '<div class="f-cab"><div><h2>Manutenções pendentes</h2><div class="f-sub">Diatosta · ' + esc(folhaDescricao()) + '</div></div>' +
-    '<div class="f-meta">Impresso em ' + br(hoje()) + "<br>por " + esc(perfil.nome || perfil.email) + "<br><b>" + grupos.length + (grupos.length === 1 ? " equipamento" : " equipamentos") + " · " + nTar + (nTar === 1 ? " tarefa" : " tarefas") + "</b></div></div>" +
-    (blocos || '<p class="f-vazio">Nenhuma manutenção corresponde a estes filtros.</p>') };
+    ).join("") + "</section>").join("");
+  const dest = folhaDest && folhaDest !== "__nao" ? nomeResp(folhaDest) : "";
+  return '<div class="f-cab"><div><h2>Manutenções a executar</h2><div class="f-sub">Diatosta' + (dest ? " · Responsável: " + esc(dest) : "") + '</div></div>' +
+    '<div class="f-meta">Impresso em ' + br(hoje()) + "<br>por " + esc(perfil.nome || perfil.email) + "<br><b>" + grupos.length + (grupos.length === 1 ? " equipamento" : " equipamentos") + " · " + nTar + (nTar === 1 ? " tarefa" : " tarefas") + "</b></div></div>" + blocos;
 }
-function folhaCorpo() { const f = folhaHtml(); $("#folha").innerHTML = f.html; const c = $("#folha-corpo"); if (c) c.innerHTML = f.html; const b = $("#folha-imp"); if (b) b.disabled = !f.n; }
-function modalFolha() {
+const folhaCab = (sub, botoes) => '<header class="mh"><div><h2 id="m-titulo">Imprimir lista A4</h2><div class="muted">' + sub + '</div></div><div class="mh-ac">' + botoes + "</div></header>";
+const fechaBtn = '<button class="btn sm" data-act="fechar">Fechar</button>';
+
+/* passo 1: lista com caixas de seleção */
+function modalFolha() { folhaSel = new Set(); folhaDest = ""; $("#folha").innerHTML = ""; folhaPasso1(); }
+function folhaPasso1() {
   const F = folhaF, setores = [...new Set(equip.map(e => e.setor || "").filter(Boolean))].sort((x, y) => x.localeCompare(y, "pt"));
   const op = (v, t, sel) => '<option value="' + esc(v) + '"' + (sel === v ? " selected" : "") + ">" + esc(t) + "</option>";
-  abrir('<header class="mh"><div><h2 id="m-titulo">Imprimir lista A4</h2><div class="muted">Escolha o que entra na folha. A pré-visualização atualiza-se sozinha.</div></div><div class="mh-ac"><button class="btn pri sm" id="folha-imp" data-act="imprimir" autofocus>Imprimir</button><button class="btn sm" data-act="fechar">Fechar</button></div></header>' +
+  abrir(folhaCab("Passo 1 de " + (colResp && equipa.length ? 3 : 2) + ": marque as manutenções a imprimir.", fechaBtn) +
     '<div class="f-filtros"><div class="fld"><label for="ff-per">Período</label><select id="ff-per" data-ff="per">' + op("7", "Atrasadas e a vencer em 7 dias", F.per) + op("15", "Atrasadas e a vencer em 15 dias", F.per) + op("30", "Atrasadas e a vencer em 30 dias", F.per) + op("x", "Intervalo de datas…", F.per) + "</select></div>" +
     '<div class="fld" id="ff-datas"' + (F.per === "x" ? "" : " hidden") + '><label for="ff-de">Prazo entre</label><div class="f-datas"><input id="ff-de" type="date" data-ff="de" value="' + esc(F.de) + '"><span>e</span><input id="ff-ate" type="date" data-ff="ate" value="' + esc(F.ate) + '"></div></div>' +
     '<div class="fld"><label for="ff-setor">Local na fábrica (setor)</label><select id="ff-setor" data-ff="setor">' + op("", "Todos os setores", F.setor) + setores.map(s => op(s, s, F.setor)).join("") + op("__sem", "(sem setor)", F.setor) + "</select></div>" +
-    (colResp ? '<div class="fld"><label for="ff-resp">Responsável</label><select id="ff-resp" data-ff="resp">' + op("", "Toda a equipa", F.resp) + equipa.map(m => op(m.id, m.nome, F.resp)).join("") + op("__sem", "Sem responsável", F.resp) + "</select></div>" : "") + "</div>" +
-    '<div class="folha-prev folha" id="folha-corpo"></div>', { tipo: "folha" });
-  $("#sheet").classList.add("larga"); folhaCorpo();
+    (colResp ? '<div class="fld"><label for="ff-resp">Responsável atual</label><select id="ff-resp" data-ff="resp">' + op("", "Toda a equipa", F.resp) + equipa.map(m => op(m.id, m.nome, F.resp)).join("") + op("__sem", "Sem responsável", F.resp) + "</select></div>" : "") + "</div>" +
+    '<div class="fs-barra"><span id="fs-cont" class="muted"></span><span class="fs-bt"><button class="btn sm" type="button" data-act="folha-todas">Selecionar todas</button><button class="btn sm" type="button" data-act="folha-limpar">Limpar</button></span></div>' +
+    '<div class="fs-lista" id="fs-lista"></div>' +
+    '<div class="acoes"><button class="btn pri" id="fs-seg" data-act="folha-seguinte" type="button">Continuar</button></div>', { tipo: "folha" });
+  $("#sheet").classList.add("larga"); folhaLista();
 }
+function folhaLista() {
+  const G = folhaFiltrada(), vis = new Set(); G.forEach(g => g.tarefas.forEach(r => vis.add(r.p.id)));
+  folhaSel = new Set([...folhaSel].filter(id => vis.has(id)));
+  $("#fs-lista").innerHTML = G.length ? porSetorOrdenado(G).map(({ s, L }) => '<div class="fs-setor">' + esc(s || "Sem setor") + "</div>" + L.map(g =>
+    '<div class="fs-eq"><label class="fs-cab"><input type="checkbox" data-fg="' + esc(g.e.id) + '"><b class="mono">' + numHtml(g.e.numero) + "</b> <span>" + esc(g.e.nome) + "</span>" + (g.e.marca ? "<small>" + esc(g.e.marca) + "</small>" : "") + "</label>" +
+    g.tarefas.map(r => { const n = r.p.responsavel_id ? nomeResp(r.p.responsavel_id) : "";
+      return '<label class="fs-t"><input type="checkbox" data-fs="' + esc(r.p.id) + '" data-eq="' + esc(g.e.id) + '"><span class="fs-n">' + esc(r.p.tarefa) + (n ? "<small>Responsável: " + esc(n) + "</small>" : "") + '</span><span class="c-' + ST[r.st].c + '"><b>' + rel(r.delta) + "</b></span><small>" + br(r.due) + "</small></label>"; }).join("") + "</div>").join("")).join("")
+    : '<p class="fs-nada muted">Nenhuma manutenção corresponde a estes filtros.</p>';
+  folhaMarcas();
+}
+function folhaMarcas() {
+  document.querySelectorAll("#fs-lista [data-fs]").forEach(c => { c.checked = folhaSel.has(c.dataset.fs); });
+  document.querySelectorAll("#fs-lista [data-fg]").forEach(g => {
+    const f = [...document.querySelectorAll('#fs-lista [data-fs][data-eq="' + g.dataset.fg + '"]')], n = f.filter(c => c.checked).length;
+    g.checked = n === f.length; g.indeterminate = n > 0 && n < f.length;
+  });
+  const n = folhaSel.size; $("#fs-cont").textContent = n + (n === 1 ? " manutenção selecionada" : " manutenções selecionadas");
+  $("#fs-seg").disabled = !n;
+}
+/* passo 2: a quem atribuir */
+function folhaPasso2() {
+  const n = folhaSel.size;
+  abrir(folhaCab("Passo 2 de 3: a quem atribuir estas manutenções?", fechaBtn) +
+    '<p>' + n + (n === 1 ? " manutenção selecionada." : " manutenções selecionadas.") + '</p><div class="fld"><label for="fd-resp">Atribuir a</label><select id="fd-resp"><option value="">Escolher…</option>' +
+    equipa.map(m => '<option value="' + esc(m.id) + '"' + (folhaDest === m.id ? " selected" : "") + ">" + esc(m.nome) + "</option>").join("") +
+    '<option value="__nao"' + (folhaDest === "__nao" ? " selected" : "") + ">Não atribuir (manter como está)</option></select>" +
+    '<div class="dica">Ao escolher um membro, as tarefas ficam atribuídas a ele no sistema e o nome aparece na folha.</div></div><div class="erro" id="f-erro" role="alert"></div>' +
+    '<div class="acoes"><button class="btn" data-act="folha-voltar" type="button">Voltar</button><button class="btn pri" id="fd-gerar" data-act="folha-gerar" type="button">Gerar folha</button></div>', { tipo: "folha" });
+  $("#sheet").classList.add("larga");
+}
+async function folhaGerar() {
+  const v = $("#fd-resp").value, box = $("#f-erro");
+  if (!v) { box.textContent = "Escolha a quem atribuir, ou “Não atribuir”."; return; }
+  folhaDest = v;
+  if (v !== "__nao") {
+    const b = $("#fd-gerar"); b.disabled = true; ocupado = true;
+    try {
+      for (const c of chunks([...folhaSel], 100)) { const r = await sb.from("planos").update({ responsavel_id: v }).in("id", c); if (r.error) throw r.error; }
+    } catch (e) { ocupado = false; b.disabled = false; box.textContent = msgDb(e); return; }
+    ocupado = false; await carregarDados();
+  }
+  folhaPasso3();
+}
+/* passo 3: pré-visualização */
+function folhaPasso3() {
+  const html = folhaHtml(folhaEscolhidas()); $("#folha").innerHTML = html;
+  abrir(folhaCab("Pré-visualização da folha.", '<button class="btn pri sm" data-act="imprimir" autofocus>Imprimir</button><button class="btn sm" data-act="folha-voltar" type="button">Voltar</button>' + fechaBtn) + '<div class="folha-prev folha" id="folha-corpo">' + html + "</div>", { tipo: "folha" });
+  $("#sheet").classList.add("larga");
+}
+const folhaPodeAtribuir = () => colResp && equipa.length > 0;
 document.addEventListener("change", ev => {
-  const k = ev.target && ev.target.dataset && ev.target.dataset.ff; if (!k || modal.tipo !== "folha") return;
-  folhaF[k] = ev.target.value;
-  if (k === "per") $("#ff-datas").hidden = folhaF.per !== "x";
-  folhaCorpo();
+  const t = ev.target, d = t && t.dataset; if (!d || modal.tipo !== "folha") return;
+  if (d.ff) { folhaF[d.ff] = t.value; if (d.ff === "per") $("#ff-datas").hidden = folhaF.per !== "x"; folhaLista(); }
+  else if (d.fs) { t.checked ? folhaSel.add(d.fs) : folhaSel.delete(d.fs); folhaMarcas(); }
+  else if (d.fg) { document.querySelectorAll('#fs-lista [data-fs][data-eq="' + d.fg + '"]').forEach(c => { t.checked ? folhaSel.add(c.dataset.fs) : folhaSel.delete(c.dataset.fs); }); folhaMarcas(); }
 });
 
 /* ---------- equipamentos ---------- */
@@ -854,6 +904,11 @@ document.addEventListener("click", async ev => {
   else if (a === "importar") modalImportar();
   else if (a === "lote") modalLote();
   else if (a === "folha") modalFolha();
+  else if (a === "folha-todas") { document.querySelectorAll("#fs-lista [data-fs]").forEach(c => folhaSel.add(c.dataset.fs)); folhaMarcas(); }
+  else if (a === "folha-limpar") { folhaSel.clear(); folhaMarcas(); }
+  else if (a === "folha-seguinte") { if (folhaPodeAtribuir()) folhaPasso2(); else { folhaDest = ""; folhaPasso3(); } }
+  else if (a === "folha-voltar") folhaPasso1();
+  else if (a === "folha-gerar") folhaGerar();
   else if (a === "imprimir") window.print();
   else if (a === "fechar") fechar();
   else if (a === "voltar") voltar();

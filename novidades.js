@@ -4,6 +4,11 @@
 window.NOVIDADES = [
   {
     data: "2026-12-01",
+    titulo: "Imprimir só as manutenções escolhidas",
+    texto: "Em Imprimir lista A4, aparece primeiro a lista de manutenções com uma caixa para marcar cada uma. Depois escolhe a quem atribuir o trabalho e só então vê a folha pronta a imprimir."
+  },
+  {
+    data: "2026-12-01",
     titulo: "Marca do equipamento",
     texto: "Ao adicionar ou editar um equipamento, pode indicar a marca (campo opcional). A marca aparece na lista, no detalhe, na folha impressa e na pesquisa."
   },
