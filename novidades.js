@@ -3,6 +3,11 @@
 // Texto escrito para quem usa a aplicação, sem termos técnicos.
 window.NOVIDADES = [
   {
+    data: "2026-12-03",
+    titulo: "Registo de manutenção mais completo",
+    texto: "Ao registar uma manutenção pode indicar o timing (Prematura, Oportuna ou Tardia), as chumaceiras identificadas e lubrificadas, outras manutenções realizadas e o lubrificante ou peças usados. Tudo opcional. Nos equipamentos há também o campo O que transporta ou produz."
+  },
+  {
     data: "2026-12-01",
     titulo: "Novo nome: Diacontrol",
     texto: "A aplicação passou a chamar-se Diacontrol."
