@@ -28,6 +28,7 @@ let C = null;                 // contexto da aplicação: sb, equip, perfil, toa
 let linhas = [], atual = lsGet("pm-mapa-linha"), estado = "inicial", erroMsg = "";
 let editing = false, sel = null, view = { x: 20, y: 0, k: 1 }, box = null, drag = null, pend = null;
 let undo = [], redo = [], found = new Set(), dirty = new Set(), saveT = 0, guardado = "", construido = false, porNum = new Map();
+let colLocal = true, criando = false; // colLocal: a tabela já tem a coluna "local"; criando: formulário de nova linha aberto
 
 const L = () => linhas.find(l => l.id === atual) || linhas[0];
 const R = id => L().ramais.find(r => r.id === id);
@@ -54,13 +55,15 @@ function normRamais(rs) {
 /* ---------- base de dados ---------- */
 async function carregar() {
   estado = "a-carregar"; pintar();
-  const r = await C.sb.from("mapas").select("id,nome,ordem,ramais").order("ordem").order("criado_em");
+  let r = await C.sb.from("mapas").select("id,nome,local,ordem,ramais").order("ordem").order("criado_em");
+  colLocal = true;
+  if (r.error && (r.error.code === "42703" || /local/.test(r.error.message || ""))) { colLocal = false; r = await C.sb.from("mapas").select("id,nome,ordem,ramais").order("ordem").order("criado_em"); }
   if (r.error) {
     const m = String(r.error.message || "").toLowerCase();
     estado = (r.error.code === "42P01" || r.error.code === "PGRST205" || (m.includes("mapas") && (m.includes("does not exist") || m.includes("could not find")))) ? "tabela" : "erro";
     erroMsg = C.msgDb(r.error);
   } else {
-    linhas = r.data.map(l => ({ id: l.id, nome: l.nome, ordem: l.ordem || 0, ramais: normRamais(l.ramais) }));
+    linhas = r.data.map(l => ({ id: l.id, nome: l.nome, local: String(l.local || ""), ordem: l.ordem || 0, ramais: normRamais(l.ramais) }));
     estado = "ok"; if (!linhas.some(l => l.id === atual) && linhas[0]) atual = linhas[0].id;
     sel = null; undo = []; redo = [];
   }
@@ -75,20 +78,48 @@ async function gravar() {
   const quem = (C.perfil && (C.perfil.nome || C.perfil.email)) || "";
   for (const id of [...dirty]) {
     const l = linhas.find(x => x.id === id); if (!l) { dirty.delete(id); continue; }
-    const r = await C.sb.from("mapas").update({ nome: l.nome.trim() || "Linha", ramais: l.ramais, atualizado_em: new Date().toISOString(), atualizado_por: quem }).eq("id", id);
+    const campos = { nome: l.nome.trim() || "Linha", ramais: l.ramais, atualizado_em: new Date().toISOString(), atualizado_por: quem };
+    if (colLocal) campos.local = l.local.trim();
+    const r = await C.sb.from("mapas").update(campos).eq("id", id);
     if (r.error) { guardado = "Não foi guardado"; mostrarGuardado(); C.toast(C.msgDb(r.error)); return; }
     dirty.delete(id);
   }
   guardado = "Alterações guardadas"; mostrarGuardado();
 }
 function mostrarGuardado() { const g = $("#mp-guardado"); if (g) g.textContent = editing ? guardado : ""; }
-async function novaLinha() {
-  const ordem = linhas.reduce((s, l) => Math.max(s, l.ordem), 0) + 1;
-  const r = await C.sb.from("mapas").insert({ nome: "Nova linha", ordem, ramais: [novoRamal("Principal")] }).select("id,nome,ordem,ramais").single();
-  if (r.error) { C.toast(C.msgDb(r.error)); return; }
-  linhas.push({ id: r.data.id, nome: r.data.nome, ordem: r.data.ordem, ramais: normRamais(r.data.ramais) });
-  atual = r.data.id; lsSet("pm-mapa-linha", atual); sel = null; editing = true; pintar(); ajustar();
-  const i = $("#mp-lnome"); if (i) { i.focus(); i.select(); }
+const locais = extra => { const s = new Set((C.equip || []).map(e => String(e.setor || "").trim()).filter(Boolean)); if (extra && extra.trim()) s.add(extra.trim()); return [...s].sort((a, b) => a.localeCompare(b, "pt", { numeric: true })); };
+const optLocais = (atualL, vazio) => `<option value="">${vazio}</option>` + locais(atualL).map(x => `<option value="${esc(x)}"${x === (atualL || "").trim() ? " selected" : ""}>${esc(x)}</option>`).join("");
+function abrirNova() { criando = true; editing = true; sel = null; pintar(); const i = $("#mp-nnome"); if (i) i.focus(); }
+function formNova(alvo) {
+  const temLocais = locais().length > 0;
+  alvo.innerHTML = `<div class="lab">Nova linha</div>
+    <form id="mp-fnova" novalidate style="margin-top:10px">
+      <div class="fld"><label for="mp-nnome">Nome da linha</label><input id="mp-nnome" type="text" maxlength="80" placeholder="Linha de testos" autocomplete="off"></div>
+      <div class="fld"><label for="mp-nlocal">Local</label>${temLocais ? `<select id="mp-nlocal">${optLocais("", "Escolha o local")}</select>` : `<input id="mp-nlocal" type="text" maxlength="80" placeholder="P1S">`}
+        <small class="muted">${temLocais ? "Os mesmos locais atribuídos às máquinas em Equipamentos (campo Setor)." : "Ainda não há locais atribuídos às máquinas. Escreva o local desta linha."}</small></div>
+      ${colLocal ? "" : '<p class="c-warn">Para guardar o local, o administrador tem de executar de novo o ficheiro supabase/migracao-mapa.sql no Supabase.</p>'}
+      <div class="erro" id="mp-nerro" role="alert"></div>
+      <div class="acoes" style="justify-content:flex-start"><button type="submit" class="btn pri" id="mp-ncriar">Criar linha</button>${linhas.length ? '<button type="button" class="btn" id="mp-ncanc">Cancelar</button>' : ""}</div>
+    </form>`;
+  const erro = t => { $("#mp-nerro").textContent = t; };
+  $("#mp-nnome").oninput = () => erro(""); $("#mp-nlocal").onchange = $("#mp-nlocal").oninput = () => erro("");
+  const c = $("#mp-ncanc"); if (c) c.onclick = () => { criando = false; pintar(); };
+  $("#mp-fnova").onsubmit = async e => {
+    e.preventDefault();
+    const nome = $("#mp-nnome").value.trim(), local = $("#mp-nlocal").value.trim();
+    if (!nome) { erro("Escreva o nome da linha."); $("#mp-nnome").focus(); return; }
+    if (!local) { erro("Escolha o local da linha."); $("#mp-nlocal").focus(); return; }
+    if (linhas.some(l => key(l.nome) === key(nome) && key(l.local) === key(local))) { erro("Já existe uma linha com esse nome neste local."); return; }
+    const b = $("#mp-ncriar"); b.disabled = true;
+    const ordem = linhas.reduce((s, l) => Math.max(s, l.ordem), 0) + 1, campos = { nome, ordem, ramais: [novoRamal("Principal")] };
+    if (colLocal) campos.local = local;
+    const r = await C.sb.from("mapas").insert(campos).select(colLocal ? "id,nome,local,ordem,ramais" : "id,nome,ordem,ramais").single();
+    b.disabled = false;
+    if (r.error) { erro(C.msgDb(r.error)); return; }
+    linhas.push({ id: r.data.id, nome: r.data.nome, local: String(r.data.local || (colLocal ? "" : local)), ordem: r.data.ordem, ramais: normRamais(r.data.ramais) });
+    atual = r.data.id; lsSet("pm-mapa-linha", atual); criando = false; sel = null; editing = true; undo = []; redo = [];
+    C.toast("Linha criada. Acrescente as máquinas."); pintar(); ajustar();
+  };
 }
 async function apagarLinha() {
   const l = L(); if (!l) return;
@@ -99,12 +130,12 @@ async function apagarLinha() {
 }
 
 /* ---------- desfazer ---------- */
-function snap() { const l = L(); undo.push({ id: l.id, s: JSON.stringify({ nome: l.nome, ramais: l.ramais }) }); if (undo.length > 80) undo.shift(); redo = []; }
+function snap() { const l = L(); undo.push({ id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }); if (undo.length > 80) undo.shift(); redo = []; }
 function aplicar(de, para) {
   if (!de.length) { C.toast(de === undo ? "Nada para desfazer" : "Nada para refazer"); return; }
   const u = de.pop(), l = linhas.find(x => x.id === u.id); if (!l) return;
-  para.push({ id: l.id, s: JSON.stringify({ nome: l.nome, ramais: l.ramais }) });
-  const d = JSON.parse(u.s); l.nome = d.nome; l.ramais = d.ramais; atual = l.id;
+  para.push({ id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) });
+  const d = JSON.parse(u.s); l.nome = d.nome; l.local = d.local || ""; l.ramais = d.ramais; atual = l.id;
   if (sel && ((sel.t === "m" && !F(sel.id)) || (sel.t === "r" && !R(sel.id)))) sel = null;
   marcar(); pintar();
 }
@@ -233,21 +264,25 @@ const ir = id => { const f = F(id); return f ? `<li><button class="link" data-mp
 function painel() {
   const p = $("#mp-panel"); if (!p) return;
   if (p.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (criando) return formNova(p);
   const l = L(); if (!l) { p.innerHTML = ""; return; }
   if (sel && sel.t === "m" && F(sel.id)) return editing ? pEditar(p, F(sel.id)) : pVer(p, F(sel.id));
   if (sel && sel.t === "r" && R(sel.id) && editing) return pRamal(p, R(sel.id));
   const ms = l.ramais.flatMap(r => r.maquinas), n = ms.length, cont = {};
   ms.forEach(m => { const s = sitDe(m); cont[s] = (cont[s] || 0) + 1; });
-  p.innerHTML = (editing ? `<div class="fld"><label for="mp-lnome">Nome da linha</label><input id="mp-lnome" type="text" maxlength="80" value="${esc(l.nome)}"></div>`
-      : `<div class="lab">Resumo da linha</div><h2 class="mp-h">${esc(l.nome)}</h2>`) +
+  p.innerHTML = (editing ? `<div class="fld"><label for="mp-lnome">Nome da linha</label><input id="mp-lnome" type="text" maxlength="80" value="${esc(l.nome)}"></div>
+      <div class="fld"><label for="mp-llocal">Local</label><select id="mp-llocal">${optLocais(l.local, "Sem local")}</select></div>`
+      : `<div class="lab">Resumo da linha</div><h2 class="mp-h">${esc(l.nome)}</h2>${l.local ? `<p>Local: <b>${esc(l.local)}</b></p>` : ""}`) +
     `<p class="muted">${n} ${n === 1 ? "máquina" : "máquinas"} · ${l.ramais.length} ${l.ramais.length === 1 ? "ramal" : "ramais"}</p>` +
     Object.keys(SIT).map(k => `<div class="mp-bar"><span><i class="mp-sw s-${k}"></i>${SIT[k].t}</span><span class="mp-track"><b style="width:${n ? (cont[k] || 0) / n * 100 : 0}%;background:${k === "nr" ? "var(--line)" : SIT[k].c}"></b></span><em>${cont[k] || 0}</em></div>`).join("") +
     `<p class="mp-dica">${editing ? "Clique numa máquina para mudar o número, o nome ou a posição, inserir outra abaixo ou criar um ramal a partir dela. Clique em ✎ Ramal para escolher onde o ramal volta a juntar-se e em que linha continua. As alterações ficam guardadas sozinhas." :
       "A cor de cada ponto é a situação de manutenção do equipamento com esse número. Clique numa máquina para ver a manutenção, de onde recebe e o que fica afetado se parar."}</p>` +
     (editing && admin() ? `<div class="acoes" style="justify-content:flex-start"><button class="btn sm danger" id="mp-apl">Apagar esta linha</button></div>` : "");
   const i = $("#mp-lnome");
-  if (i) { i.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, ramais: l.ramais }) }; };
+  if (i) { i.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; };
     i.oninput = () => { if (pend) { undo.push(pend); redo = []; pend = null; } l.nome = i.value; marcar(); opcoes(); }; }
+  const lc = $("#mp-llocal");
+  if (lc) lc.onchange = () => { if (!colLocal) { C.toast("Para guardar o local, execute de novo supabase/migracao-mapa.sql no Supabase."); } l.local = lc.value; marcar(); opcoes(); };
   const a = $("#mp-apl"); if (a) a.onclick = () => armar(a, "Clique de novo para apagar", apagarLinha);
 }
 function pVer(p, f) {
@@ -278,7 +313,7 @@ function pEditar(p, f) {
     if (dup) $("#mp-num-i").innerHTML += ` <span class="c-warn">· já existe noutra máquina deste mapa</span>`;
     $("#mp-nome").placeholder = e ? e.nome : "Transp. tela";
   };
-  const liga = (id, k) => { const el = $(id); el.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, ramais: l.ramais }) }; };
+  const liga = (id, k) => { const el = $(id); el.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; };
     el.oninput = () => { if (pend) { undo.push(pend); redo = []; pend = null; } m[k] = el.value; marcar(); desenhar(); info(); }; };
   liga("#mp-num", "numero"); liga("#mp-nome", "nome"); liga("#mp-notas", "notas"); info();
   $("#mp-up").onclick = () => mover(m.id, -1); $("#mp-dn").onclick = () => mover(m.id, 1);
@@ -297,7 +332,7 @@ function pRamal(p, r) {
     <div class="fld"><label for="mp-rcont">Continua noutra linha</label><input id="mp-rcont" type="text" list="mp-dl-l" maxlength="40" value="${esc(r.continua)}" placeholder="PG2"></div>
     <datalist id="mp-dl-l">${linhas.filter(k => k.id !== l.id).map(k => `<option value="${esc(k.nome)}">`).join("")}</datalist>
     <div class="mp-st"><button class="btn sm" id="mp-radd">+ Adicionar máquina no fim</button>${principal ? "" : '<button class="btn sm danger" id="mp-rdel">Apagar ramal</button>'}<button class="btn sm" id="mp-rok">Concluído</button></div>`;
-  const liga = (id, fn) => { const el = $(id); el.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, ramais: l.ramais }) }; };
+  const liga = (id, fn) => { const el = $(id); el.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; };
     el.oninput = () => { if (pend) { undo.push(pend); redo = []; pend = null; } fn(el.value); marcar(); desenhar(); }; };
   liga("#mp-rnome", v => { r.nome = v; }); liga("#mp-rcont", v => { r.continua = v; }); liga("#mp-rdest", v => { r.destino = v || null; });
   $("#mp-radd").onclick = () => adicionar(r.id); $("#mp-rok").onclick = () => escolher(null);
@@ -310,7 +345,7 @@ function armar(btn, txt, fn) {
   btn.dataset.armado = "1"; const antes = btn.textContent; btn.textContent = txt;
   setTimeout(() => { if (document.contains(btn)) { delete btn.dataset.armado; btn.textContent = antes; } }, 4000);
 }
-function escolher(s) { const ae = document.activeElement, pn = $("#mp-panel"); if (ae && pn && pn.contains(ae) && ae.blur) ae.blur(); sel = s; desenhar(); aplicarVista(); painel(); }
+function escolher(s) { criando = false; const ae = document.activeElement, pn = $("#mp-panel"); if (ae && pn && pn.contains(ae) && ae.blur) ae.blur(); sel = s; desenhar(); aplicarVista(); painel(); }
 function focarNum() { const f = $("#mp-num"); if (f) { f.focus(); f.select(); } }
 function adicionar(rid, at) {
   const l = L(); if (!l) return; const r = R(rid) || l.ramais[0]; snap(); const m = novaMaq();
@@ -369,14 +404,14 @@ function construir() {
   svg.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); zoom(Math.exp(-e.deltaY * .01), e); }, { passive: false });
   $("#mp-zi").onclick = () => zoom(1.2); $("#mp-zo").onclick = () => zoom(1 / 1.2); $("#mp-zf").onclick = ajustar;
   $("#mp-linha").onchange = e => irLinha(e.target.value);
-  $("#mp-modo").onclick = () => { editing = !editing; if (!editing && sel && sel.t === "r") sel = null; pintar(); };
-  $("#mp-nova").onclick = novaLinha;
+  $("#mp-modo").onclick = () => { editing = !editing; criando = false; if (!editing && sel && sel.t === "r") sel = null; pintar(); };
+  $("#mp-nova").onclick = abrirNova;
   $("#mp-add").onclick = () => { if (sel && sel.t === "m" && F(sel.id)) { const f = F(sel.id); adicionar(f.r.id, f.i + 1); } else if (sel && sel.t === "r" && R(sel.id)) adicionar(sel.id); else adicionar(L().ramais[0].id); };
   $("#mp-undo").onclick = () => aplicar(undo, redo); $("#mp-redo").onclick = () => aplicar(redo, undo);
   $("#mp-q").oninput = e => { const q = key(e.target.value); found = new Set(q && L() ? L().ramais.flatMap(r => r.maquinas).filter(m => key(lab(m)).includes(q)).map(m => m.id) : []); desenhar(); };
   $("#mp-q").onkeydown = e => { if (e.key === "Enter" && found.size) { const id = [...found][0]; escolher({ t: "m", id }); centrar(id); } };
   $("#mp-panel").addEventListener("click", e => { const b = e.target.closest("[data-mp-go]"); if (b) { escolher({ t: "m", id: b.dataset.mpGo }); centrar(b.dataset.mpGo); } });
-  $("#mp-msg").addEventListener("click", e => { if (e.target.closest("#mp-retry")) carregar(); if (e.target.closest("#mp-primeira")) novaLinha(); });
+  $("#mp-msg").addEventListener("click", e => { if (e.target.closest("#mp-retry")) carregar(); if (e.target.closest("#mp-primeira")) abrirNova(); });
   document.addEventListener("keydown", e => {
     if ($("#v-mapa").hidden || !$("#modal").hidden || !editing) return;
     const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || ""), k = e.key.toLowerCase();
@@ -393,8 +428,14 @@ function zoom(f, e) {
   const k = Math.min(2, Math.max(.4, view.k * f)); f = k / view.k;
   view.x = sx - (sx - view.x) * f; view.y = sy - (sy - view.y) * f; view.k = k; desenhar(); aplicarVista();
 }
-function irLinha(id) { atual = id; lsSet("pm-mapa-linha", id); sel = null; found.clear(); const q = $("#mp-q"); if (q) q.value = ""; pintar(); ajustar(); }
-function opcoes() { const s = $("#mp-linha"); if (s) s.innerHTML = linhas.map(l => `<option value="${esc(l.id)}"${l.id === atual ? " selected" : ""}>${esc(l.nome || "Linha")}</option>`).join(""); }
+function irLinha(id) { criando = false; atual = id; lsSet("pm-mapa-linha", id); sel = null; found.clear(); const q = $("#mp-q"); if (q) q.value = ""; pintar(); ajustar(); }
+function opcoes() {
+  const s = $("#mp-linha"); if (!s) return;
+  const op = l => `<option value="${esc(l.id)}"${l.id === atual ? " selected" : ""}>${esc(l.nome || "Linha")}</option>`;
+  const grupos = new Map(); linhas.forEach(l => { const k = l.local.trim(); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(l); });
+  const ks = [...grupos.keys()].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b, "pt", { numeric: true }));
+  s.innerHTML = ks.length === 1 && ks[0] === "" ? linhas.map(op).join("") : ks.map(k => `<optgroup label="${esc(k ? "Local " + k : "Sem local")}">${grupos.get(k).map(op).join("")}</optgroup>`).join("");
+}
 function pintar() {
   construir(); const v = $("#v-mapa"); if (!v) return;
   v.classList.toggle("mp-editing", editing);
@@ -406,12 +447,14 @@ function pintar() {
   else if (estado === "tabela") aviso = `<div class="estado"><h2>O mapa ainda não está ativado</h2><p>${admin() ? "Falta um passo no Supabase: abra <b>SQL Editor → New query</b>, cole o conteúdo do ficheiro <b>supabase/migracao-mapa.sql</b> do repositório e clique em <b>Run</b>. Depois volte a esta aba." : "O administrador ainda tem de ativar o mapa. Tente mais tarde."}</p><div class="acoes"><button class="btn" id="mp-retry">Verificar de novo</button></div></div>`;
   else if (estado === "erro") aviso = `<div class="aviso bad" role="alert">${esc(erroMsg)} <button class="link" id="mp-retry">Tentar de novo</button></div>`;
   else if (!linhas.length) aviso = `<div class="estado"><h2>Ainda não há mapas</h2><p>Crie a primeira linha e acrescente as máquinas pela ordem em que o produto passa.</p><div class="acoes"><button class="btn pri" id="mp-primeira">Criar primeira linha</button></div></div>`;
-  msg.innerHTML = aviso;
+  if (estado === "ok" && !linhas.length && criando) { msg.innerHTML = '<div class="panel" style="max-width:420px" id="mp-nova-box"></div>'; formNova($("#mp-nova-box")); }
+  else msg.innerHTML = aviso;
   const okv = estado === "ok" && linhas.length > 0;
   grid.hidden = !okv; $("#mp-linha").hidden = !okv; $("#mp-q").parentElement.hidden = !okv;
   if (!okv) { v.classList.remove("mp-editing"); return; }
   opcoes();
-  $("#mp-dl-eq").innerHTML = (C.equip || []).map(e => `<option value="${esc(e.numero)}">${esc(e.nome)}</option>`).join("");
+  const loc = key(L().local), eqs = (C.equip || []).slice().sort((a, b) => (key(b.setor) === loc) - (key(a.setor) === loc));
+  $("#mp-dl-eq").innerHTML = eqs.map(e => `<option value="${esc(e.numero)}">${esc(e.nome)}${e.setor ? " · " + esc(e.setor) : ""}</option>`).join("");
   desenhar(); aplicarVista(); painel(); mostrarGuardado();
 }
 function indexar() { porNum = new Map(); (C.equip || []).forEach(e => porNum.set(key(e.numero), e)); }
