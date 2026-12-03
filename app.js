@@ -34,7 +34,8 @@ let carregando = true, authView = "login", authMsg = null, reenviarEmail = "", e
 let equip = [], linhas = [], execs = [], execTotal = 0, ex30 = 0, usuarios = [], pendentes = 0;
 let novidadesChecadas = false;
 let colMarca = true;
-let locaisMapa = []; // locais usados nas linhas da aba Mapa (podem ainda não ter equipamentos)
+let colLinha = true; // a base de dados já tem equipamentos.linha_id
+let listaLocais = null, listaLinhas = []; // lista própria de locais (null = ainda não ativada no Supabase) e de linhas (= mapas)
 let equipa = [], colResp = true; // membros aprovados (para atribuir tarefas) e se a base de dados já tem a coluna responsavel_id
 const nomeResp = id => { const m = equipa.find(x => x.id === id); return m ? m.nome : ""; };
 const semNum = n => /^S\/N-/i.test(n || "");
@@ -47,7 +48,7 @@ function atualizarAvisoSN() {
 const respCampo = p => colResp ? { responsavel_id: p.responsavel_id || null } : {};
 let modal = {}, ocupado = false, ultimoFoco = null, toastT = 0, setoresKey = "", execCarregando = false;
 const filtro = { q: "", setor: "", status: "", limite: 100 };
-const ABAS = ["painel", "equipamentos", "mapa", "execucoes", "utilizadores"];
+const ABAS = ["painel", "equipamentos", "mapa", "execucoes", "locais", "utilizadores"];
 
 /* ====================== tema claro / escuro ====================== */
 const SVG_SOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
@@ -132,8 +133,14 @@ async function fetchAll(table, select, build) {
 async function carregarDados() {
   try {
     let pl;
-    const eqP = fetchAll("equipamentos", "id,numero,nome,setor,marca").then(r => { colMarca = true; return r; }, e => {
-      if (e && (e.code === "42703" || /marca/.test(e.message || ""))) { colMarca = false; return fetchAll("equipamentos", "id,numero,nome,setor"); } throw e; });
+    const eqP = (async () => {
+      // Colunas opcionais (marca, linha_id): se a base de dados ainda não as tem, carrega sem elas.
+      for (const [m, l] of [[true, true], [true, false], [false, true], [false, false]]) {
+        try { const r = await fetchAll("equipamentos", "id,numero,nome,setor" + (m ? ",marca" : "") + (l ? ",linha_id" : "")); colMarca = m; colLinha = l; return r; }
+        catch (e) { if (!(e && (e.code === "42703" || /marca|linha_id/.test(e.message || "")))) throw e; }
+      }
+    })();
+    const listasP = carregarListas();
     try { pl = await fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio,responsavel_id"); colResp = true; }
     catch (e) { if (e && (e.code === "42703" || /responsavel_id/.test(e.message || ""))) { colResp = false; pl = await fetchAll("planos", "id,equipamento_id,tarefa,dias,ultima,inicio"); } else throw e; }
     const eq = await eqP;
@@ -144,7 +151,7 @@ async function carregarDados() {
     equip = eq; dadosOk = true; erroGlobal = "";
     const r = await sb.from("execucoes").select("id", { count: "exact", head: true }).gte("data", somar(hoje(), -30));
     ex30 = r.count || 0;
-    carregarLocaisMapa();
+    await listasP;
   } catch (e) { erroGlobal = msgDb(e); }
   calcular(); render();
 }
@@ -331,23 +338,24 @@ function renderApp() {
   const admin = !!perfil.is_admin;
   $("#u-nome").textContent = perfil.nome || perfil.email;
   $("#u-papel").textContent = admin ? "Administrador" : "Utilizador";
-  $("#tab-users").hidden = !admin;
+  $("#tab-users").hidden = !admin; $("#tab-locais").hidden = !admin;
   $("#cnt-eq").textContent = equip.length || "";
-  let aba = rota(); if (aba === "utilizadores" && !admin) aba = "painel";
+  let aba = rota(); if ((aba === "utilizadores" || aba === "locais") && !admin) aba = "painel";
   document.querySelectorAll("[data-tab]").forEach(a => { if (a.dataset.tab === aba) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   $("#avisos").innerHTML = erroGlobal ? '<div class="aviso bad" role="alert">' + esc(erroGlobal) + "</div>" : "";
   const box = $("#estado");
-  const semDados = !dadosOk || (!equip.length && aba !== "utilizadores");
+  const semDados = !dadosOk || (!equip.length && aba !== "utilizadores" && aba !== "locais");
   if (semDados) {
-    ["painel", "equip", "mapa", "exec", "users"].forEach(v => { $("#v-" + v).hidden = true; });
+    ["painel", "equip", "mapa", "exec", "locais", "users"].forEach(v => { $("#v-" + v).hidden = true; });
     box.hidden = false;
     box.innerHTML = !dadosOk ? "<h2>A carregar equipamentos…</h2><p>A obter os dados da fábrica.</p>" :
       '<h2>Nenhum equipamento registado</h2><p>Importe a lista com número e nome de cada equipamento, ou adicione um por vez. Depois defina os planos de manutenção.</p><div class="acoes"><button class="btn pri" data-act="importar">Importar lista</button><button class="btn" data-act="novo-eq">Adicionar equipamento</button></div>';
   } else {
     box.hidden = true;
     $("#v-painel").hidden = aba !== "painel"; $("#v-equip").hidden = aba !== "equipamentos";
-    $("#v-exec").hidden = aba !== "execucoes"; $("#v-users").hidden = aba !== "utilizadores"; $("#v-mapa").hidden = aba !== "mapa";
+    $("#v-exec").hidden = aba !== "execucoes"; $("#v-users").hidden = aba !== "utilizadores"; $("#v-mapa").hidden = aba !== "mapa"; $("#v-locais").hidden = aba !== "locais";
     if (aba === "painel") renderPainel(); else if (aba === "equipamentos") renderEquip();
+    else if (aba === "locais") renderLocais();
     else if (aba === "mapa") { if (window.MapaTab) window.MapaTab.render({ sb, equip, perfil, toast, msgDb, br, rel }); }
     else if (aba === "execucoes") renderExec(); else renderUsers();
   }
@@ -531,16 +539,69 @@ function descFiltro() {
   if (filtro.status) p.push("situação " + ST[filtro.status].t.toLowerCase());
   return p.length ? p.join(", ") : "todos os equipamentos";
 }
-async function carregarLocaisMapa() {
-  // Sem a tabela dos mapas (ou sem a coluna local) fica simplesmente sem sugestões extra.
-  try { const r = await sb.from("mapas").select("local"); if (!r.error && r.data) locaisMapa = r.data.map(x => String(x.local || "").trim()).filter(Boolean); } catch (e) {}
+/* ---------- lista própria de locais e de linhas ---------- */
+async function carregarListas() {
+  try {
+    const [a, b] = await Promise.all([sb.from("locais").select("id,nome").order("nome"), sb.from("mapas").select("id,nome,local,ordem").order("ordem").order("criado_em")]);
+    listaLocais = a.error ? null : a.data.slice().sort((x, y) => x.nome.localeCompare(y.nome, "pt", { numeric: true }));
+    listaLinhas = b.error ? [] : b.data.map(x => ({ id: x.id, nome: x.nome, local: String(x.local || ""), ordem: x.ordem || 0 }));
+  } catch (e) { listaLocais = null; listaLinhas = []; }
 }
-// Setores sugeridos ao criar ou editar um equipamento: os já usados nas máquinas e os locais das linhas do Mapa.
+const mesmo = (a, b) => norm(String(a || "").trim()) === norm(String(b || "").trim());
+const linhaPorId = id => listaLinhas.find(l => l.id === id);
+function opcoesLocal(atual) {
+  const L = (listaLocais || []).map(x => x.nome);
+  if (atual && !L.some(x => mesmo(x, atual))) L.push(atual);
+  return '<option value="">Sem local</option>' + L.map(x => '<option value="' + esc(x) + '"' + (mesmo(x, atual) ? " selected" : "") + ">" + esc(x) + "</option>").join("");
+}
+function opcoesLinha(local, atualId) {
+  const L = listaLinhas.filter(l => mesmo(l.local, local)), a = linhaPorId(atualId);
+  if (a && !L.includes(a)) L.push(a);
+  return '<option value="">' + (L.length ? "Sem linha" : "Este local ainda não tem linhas") + "</option>" + L.map(l => '<option value="' + esc(l.id) + '"' + (l.id === atualId ? " selected" : "") + ">" + esc(l.nome) + "</option>").join("");
+}
+// Sugestões quando a lista própria ainda não está ativada: setores já usados nas máquinas.
 function setoresSugeridos() {
   const m = new Map(), add = v => { v = String(v || "").trim(); if (v && !m.has(norm(v))) m.set(norm(v), v); };
-  equip.forEach(e => add(e.setor)); locaisMapa.forEach(add);
-  if (window.MapaTab && window.MapaTab.locais) window.MapaTab.locais().forEach(add);
+  equip.forEach(e => add(e.setor));
   return [...m.values()].sort((a, b) => a.localeCompare(b, "pt", { numeric: true }));
+}
+function renderLocais() {
+  const v = $("#v-locais");
+  if (listaLocais === null) { v.innerHTML = '<div class="estado"><h2>A lista de locais ainda não está ativada</h2><p>No Supabase, abra <b>SQL Editor → New query</b>, cole o conteúdo de <b>supabase/migracao-mapa.sql</b> e clique em <b>Run</b>. Depois volte a esta aba.</p><div class="acoes"><button class="btn" data-act="loc-recarregar">Verificar de novo</button></div></div>'; return; }
+  const nM = n => n + (n === 1 ? " máquina" : " máquinas"), nL = n => n + (n === 1 ? " linha" : " linhas");
+  const linhaHtml = x => { const n = equip.filter(e => e.linha_id === x.id).length;
+    return '<li class="lc-linha"><div class="lc-ln"><b>' + esc(x.nome) + "</b><small>" + nM(n) + (n === 1 ? " atribuída" : " atribuídas") + '</small></div><div class="linha-acoes"><a class="btn sm" href="#mapa" data-act="loc-mapa" data-id="' + esc(x.id) + '">Ver mapa</a><button class="btn sm" data-act="lin-editar" data-id="' + esc(x.id) + '">Editar</button><button class="btn sm danger" data-act="lin-apagar" data-id="' + esc(x.id) + '">Apagar</button></div></li>'; };
+  const soltas = listaLinhas.filter(x => !listaLocais.some(l => mesmo(l.nome, x.local)));
+  v.innerHTML = '<div class="tools"><div class="infol grow" style="margin:0">' + listaLocais.length + (listaLocais.length === 1 ? " local · " : " locais · ") + nL(listaLinhas.length) + '. Estas listas são as opções usadas ao editar equipamentos e no Mapa.</div><div class="tools-r"><button class="btn pri" data-act="loc-novo">Novo local</button><button class="btn" data-act="lin-nova">Nova linha</button></div></div>' +
+    (listaLocais.length ? '<div class="lc-grid">' + listaLocais.map(l => {
+      const ls = listaLinhas.filter(x => mesmo(x.local, l.nome)), maq = equip.filter(e => mesmo(e.setor, l.nome)).length;
+      return '<div class="panel"><div class="panel-h"><h2>' + esc(l.nome) + '</h2><span class="muted">' + nM(maq) + " · " + nL(ls.length) + "</span></div>" +
+        (ls.length ? '<ul class="lista">' + ls.map(linhaHtml).join("") + "</ul>" : '<p class="vazio-s">Ainda não tem linhas.</p>') +
+        '<div class="acoes" style="justify-content:flex-start"><button class="btn sm" data-act="lin-nova" data-local="' + esc(l.nome) + '">+ Linha neste local</button><button class="btn sm" data-act="loc-renomear" data-id="' + esc(l.id) + '">Mudar nome</button><button class="btn sm danger" data-act="loc-apagar" data-id="' + esc(l.id) + '">Apagar local</button></div></div>';
+    }).join("") + "</div>" : '<div class="estado"><h2>Ainda não há locais</h2><p>Crie o primeiro local. Depois pode criar as linhas desse local.</p></div>') +
+    (soltas.length ? '<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Linhas sem local</h2></div><ul class="lista">' + soltas.map(linhaHtml).join("") + "</ul></div>" : "");
+}
+function modalLocal(id) {
+  const l = id ? (listaLocais || []).find(x => x.id === id) : null;
+  abrir('<header class="mh"><h2 id="m-titulo">' + (l ? "Mudar nome do local" : "Novo local") + '</h2></header><form id="f-local" data-id="' + esc(id || "") + '" autocomplete="off">' +
+    '<div class="fld"><label for="l-nome">Nome do local</label><input id="l-nome" type="text" required maxlength="80" value="' + esc(l ? l.nome : "") + '" placeholder="P1S"></div>' +
+    (l ? '<div class="dica">O nome muda também em todas as máquinas e linhas deste local.</div>' : "") + acoesForm("Guardar") + "</form>", { tipo: "local" });
+}
+function modalApagarLocal(id) {
+  const l = (listaLocais || []).find(x => x.id === id); if (!l) return;
+  const maq = equip.filter(e => mesmo(e.setor, l.nome)).length, lin = listaLinhas.filter(x => mesmo(x.local, l.nome)).length, outros = listaLocais.filter(x => x.id !== id);
+  abrir('<header class="mh"><h2 id="m-titulo">Apagar o local ' + esc(l.nome) + '</h2></header><form id="f-apagar-local" data-id="' + esc(id) + '">' +
+    (maq || lin ? "<p>Este local é usado por " + maq + (maq === 1 ? " máquina" : " máquinas") + " e " + lin + (lin === 1 ? " linha" : " linhas") + ". Escolha para onde passam:</p>" +
+      '<div class="fld"><label for="l-dest">Passar para</label><select id="l-dest"><option value="">Ficam sem local</option>' + outros.map(x => '<option value="' + esc(x.id) + '">' + esc(x.nome) + "</option>").join("") + "</select></div>"
+      : '<p class="muted">Nenhuma máquina nem linha usa este local.</p>') +
+    '<div class="erro" id="f-erro" role="alert"></div><div class="acoes"><button type="button" class="btn" data-act="voltar">Cancelar</button><button type="submit" class="btn pri danger-pri">Apagar local</button></div></form>', { tipo: "local" });
+}
+function modalLinha(id, localPre) {
+  const x = id ? linhaPorId(id) : null;
+  abrir('<header class="mh"><h2 id="m-titulo">' + (x ? "Editar linha" : "Nova linha") + '</h2></header><form id="f-linha" data-id="' + esc(id || "") + '" autocomplete="off">' +
+    '<div class="row2"><div class="fld"><label for="ln-nome">Nome da linha</label><input id="ln-nome" type="text" required maxlength="80" value="' + esc(x ? x.nome : "") + '" placeholder="Linha de testos"></div>' +
+    '<div class="fld"><label for="ln-local">Local</label><select id="ln-local">' + opcoesLocal(x ? x.local : (localPre || "")).replace('<option value="">Sem local</option>', '<option value="">Escolha o local</option>') + "</select></div></div>" +
+    (x ? "" : '<div class="dica">A linha fica com um mapa vazio, que pode preencher na aba Mapa.</div>') + acoesForm(x ? "Guardar" : "Criar linha") + "</form>", { tipo: "linha" });
 }
 function setores() {
   const m = {}; let sem = false;
@@ -650,7 +711,7 @@ function renderDetalhe() {
   }).join("") : '<li class="vazio-s">Este equipamento ainda não tem plano de manutenção.</li>';
   const h = modal.hist;
   const hist = h == null ? '<li class="vazio-s">A carregar…</li>' : h.length ? h.map(x => '<li><span class="mono">' + br(x.data) + "</span> · <b>" + esc(x.tarefa) + "</b> · " + esc(x.por) + (x.obs ? '<div class="obs">' + esc(x.obs) + "</div>" : "") + "</li>").join("") : '<li class="vazio-s">Nenhuma execução registada.</li>';
-  box.innerHTML = '<header class="mh"><div><span class="mono">' + numHtml(e.numero) + '</span><h2 id="m-titulo">' + esc(e.nome) + '</h2><div class="muted">' + esc(e.setor || "Sem setor") + (e.marca ? " · Marca: " + esc(e.marca) : "") + '</div></div><button class="btn sm" data-act="fechar">Fechar</button></header>' +
+  box.innerHTML = '<header class="mh"><div><span class="mono">' + numHtml(e.numero) + '</span><h2 id="m-titulo">' + esc(e.nome) + '</h2><div class="muted">' + esc(e.setor || "Sem setor") + (e.linha_id && linhaPorId(e.linha_id) ? " · Linha: " + esc(linhaPorId(e.linha_id).nome) : "") + (e.marca ? " · Marca: " + esc(e.marca) : "") + '</div></div><button class="btn sm" data-act="fechar">Fechar</button></header>' +
     '<div class="mbar"><button class="btn sm" data-act="editar-eq" data-id="' + esc(e.id) + '">Editar dados</button><button class="btn sm" data-act="novo-plano" data-eq="' + esc(e.id) + '">Adicionar plano</button></div>' +
     '<h3>Planos de manutenção</h3><ul class="lista">' + planos + "</ul><h3>Histórico" + (h && h.length >= 30 ? " (30 mais recentes)" : "") + '</h3><ul class="hist">' + hist + "</ul>" +
     (perfil.is_admin ? '<div class="rodape"><button class="btn sm danger" data-act="excluir-eq" data-id="' + esc(e.id) + '">Apagar equipamento</button></div>' : "");
@@ -666,10 +727,14 @@ function modalRegisto(eqId, planoId, volta) {
   $("#r-obs").focus();
 }
 function modalEquip(id) {
-  const e = id ? equipPorId(id) : null;
+  const e = id ? equipPorId(id) : null, lista = listaLocais !== null;
+  const campoLocal = lista
+    ? '<div class="fld"><label for="e-setor">Local</label><select id="e-setor">' + opcoesLocal(e ? e.setor || "" : "") + "</select>" + (perfil.is_admin ? '<div class="dica">Para acrescentar um local, use a aba <a href="#locais" data-act="fechar">Locais e linhas</a>.</div>' : '<div class="dica">Falta um local? Peça ao administrador.</div>') + "</div>"
+    : '<div class="fld"><label for="e-setor">Setor (local)</label><input id="e-setor" type="text" maxlength="80" list="dl-setor" value="' + esc(e ? e.setor || "" : "") + '"><datalist id="dl-setor">' + setoresSugeridos().map(x => '<option value="' + esc(x) + '">').join("") + "</datalist></div>";
+  const campoLinha = lista && colLinha ? '<div class="fld"><label for="e-linha">Linha</label><select id="e-linha">' + opcoesLinha(e ? e.setor || "" : "", e ? e.linha_id || "" : "") + "</select></div>" : "";
   abrir('<header class="mh"><h2 id="m-titulo">' + (e ? "Editar equipamento" : "Novo equipamento") + '</h2></header><form id="f-equip" data-id="' + esc(id || "") + '" autocomplete="off">' +
     '<div class="row2"><div class="fld"><label for="e-num">Número (TAG)</label><input id="e-num" type="text" required maxlength="60" value="' + esc(e ? e.numero : "") + '"' + (e && !semNum(e.numero) ? " readonly" : " autofocus") + ">" + (e ? (semNum(e.numero) ? '<div class="dica dica-sn">Ainda não tem número. Escreva o número real e guarde para tirar o destaque.</div>' : '<div class="dica">O número identifica o equipamento e não pode ser alterado.</div>') : '<label class="chk"><input type="checkbox" id="e-sn"> Este equipamento não tem número</label><div class="dica" id="e-sn-dica" hidden>Será registado como <b>' + esc(proximoSN()) + '</b> e ficará destacado até lhe atribuir o número real.</div>') + "</div>" +
-    '<div class="fld"><label for="e-setor">Setor (local)</label><input id="e-setor" type="text" maxlength="80" list="dl-setor" value="' + esc(e ? e.setor || "" : "") + '"><datalist id="dl-setor">' + setoresSugeridos().map(x => '<option value="' + esc(x) + '">').join("") + "</datalist></div></div>" +
+    campoLocal + "</div>" + campoLinha +
     '<div class="fld"><label for="e-nome">Nome do equipamento</label><input id="e-nome" type="text" required maxlength="200" value="' + esc(e ? e.nome : "") + '"></div>' +
     (colMarca ? '<div class="fld"><label for="e-marca">Marca (opcional)</label><input id="e-marca" type="text" maxlength="80" value="' + esc(e ? e.marca || "" : "") + '" placeholder="Ex.: Siemens"></div>' : "") +
     (e ? "" : "<h3>Primeiro plano de manutenção</h3>" + planoCampos(null, false)) + acoesForm("Guardar") + "</form>", { tipo: "equip", origem: e ? { tipo: "detalhe", id } : null });
@@ -847,7 +912,8 @@ document.addEventListener("submit", async ev => {
     btn.disabled = false;
     if (ok) { toast("Manutenção registada"); await carregarDados(); if (rota() === "execucoes") carregarExec(); voltar(); }
   } else if (f.id === "f-equip") {
-    const id = f.dataset.id, nome = $("#e-nome").value.trim(), setor = $("#e-setor").value.trim(), mc = colMarca ? { marca: $("#e-marca").value.trim() } : {}, sn = !id && $("#e-sn") && $("#e-sn").checked;
+    const id = f.dataset.id, nome = $("#e-nome").value.trim(), setor = $("#e-setor").value.trim(), sn = !id && $("#e-sn") && $("#e-sn").checked;
+    const mc = Object.assign(colMarca ? { marca: $("#e-marca").value.trim() } : {}, colLinha && $("#e-linha") ? { linha_id: $("#e-linha").value || null } : {});
     let numero = sn ? proximoSN() : $("#e-num").value.trim();
     if (!numero || !nome) return falha(sn ? "Indique o nome do equipamento." : "Indique o número e o nome do equipamento.");
     if (id && !$("#e-num").readOnly && equip.some(x => x.numero === numero && x.id !== id)) return falha("Já existe um equipamento com o número " + numero + ".");
@@ -866,6 +932,31 @@ document.addEventListener("submit", async ev => {
     });
     btn.disabled = false;
     if (ok) { toast(id ? "Dados guardados" : sn ? "Registado como " + numero + ". Falta atribuir o número." : "Equipamento registado"); await carregarDados(); modalDetalhe(novoId); }
+  } else if (f.id === "f-local") {
+    const id = f.dataset.id, nome = $("#l-nome").value.trim();
+    if (!nome) return falha("Escreva o nome do local.");
+    if ((listaLocais || []).some(x => mesmo(x.nome, nome) && x.id !== id)) return falha("Já existe um local com esse nome.");
+    btn.disabled = true;
+    const ok = await gravar(() => id ? sb.rpc("renomear_local", { p_id: id, p_nome: nome }) : sb.from("locais").insert({ nome }));
+    btn.disabled = false;
+    if (ok) { toast(id ? "Nome do local alterado" : "Local criado"); await carregarDados(); fechar(); }
+  } else if (f.id === "f-apagar-local") {
+    const dest = $("#l-dest") ? $("#l-dest").value || null : null;
+    btn.disabled = true;
+    const ok = await gravar(() => sb.rpc("apagar_local", { p_id: f.dataset.id, p_destino: dest }));
+    btn.disabled = false;
+    if (ok) { toast("Local apagado"); await carregarDados(); fechar(); }
+  } else if (f.id === "f-linha") {
+    const id = f.dataset.id, nome = $("#ln-nome").value.trim(), local = $("#ln-local").value.trim();
+    if (!nome) return falha("Escreva o nome da linha.");
+    if (!local) return falha("Escolha o local da linha.");
+    if (listaLinhas.some(x => x.id !== id && mesmo(x.nome, nome) && mesmo(x.local, local))) return falha("Já existe uma linha com esse nome neste local.");
+    btn.disabled = true;
+    const ordem = listaLinhas.reduce((m, x) => Math.max(m, x.ordem), 0) + 1;
+    const ok = await gravar(() => id ? sb.rpc("editar_linha", { p_id: id, p_nome: nome, p_local: local })
+      : sb.from("mapas").insert({ nome, local, ordem, ramais: [{ id: "r" + Math.random().toString(36).slice(2, 9), nome: "Principal", origem: null, destino: null, continua: "", maquinas: [] }] }));
+    btn.disabled = false;
+    if (ok) { toast(id ? "Linha guardada" : "Linha criada"); await carregarDados(); fechar(); }
   } else if (f.id === "f-plano") {
     const e = equipPorId(f.dataset.eq); if (!e) return falha("Equipamento não encontrado.");
     const r = lerPlano(true); if (r.erro) return falha(r.erro);
@@ -960,6 +1051,17 @@ document.addEventListener("click", async ev => {
     equip.forEach(e => { if (!e._rows.length) rows.push([e.numero, e.nome, e.marca || "", e.setor || "", "", "", "", "", ST.sem.t]); e._rows.forEach(r => rows.push([e.numero, e.nome, e.marca || "", e.setor || "", r.p.tarefa, r.dias, br(r.p.ultima), br(r.due), ST[r.st].t])); });
     baixar("situacao-planos", rows);
   }
+  else if (a === "loc-recarregar") { await carregarListas(); render(); }
+  else if (a === "loc-novo") modalLocal(null);
+  else if (a === "loc-renomear") modalLocal(d.id);
+  else if (a === "loc-apagar") modalApagarLocal(d.id);
+  else if (a === "lin-nova") modalLinha(null, d.local);
+  else if (a === "lin-editar") modalLinha(d.id);
+  else if (a === "loc-mapa") { if (window.MapaTab && window.MapaTab.abrirLinha) window.MapaTab.abrirLinha(d.id); }
+  else if (a === "lin-apagar") armar(t, "Clique de novo para apagar a linha e o mapa", async () => {
+    const ok = await gravar(() => sb.from("mapas").delete().eq("id", d.id));
+    if (ok) { toast("Linha apagada"); await carregarDados(); }
+  });
   else if (a === "u-aprovar") mudarUsuario(d.id, { status: "aprovado", decidido_em: new Date().toISOString() }, "Conta aprovada");
   else if (a === "u-recusar") armar(t, "Clique de novo para recusar", () => mudarUsuario(d.id, { status: "recusado", decidido_em: new Date().toISOString() }, "Conta recusada"));
   else if (a === "u-revogar") armar(t, "Clique de novo para revogar", () => mudarUsuario(d.id, { status: "recusado", is_admin: false, decidido_em: new Date().toISOString() }, "Acesso revogado"));
@@ -969,6 +1071,7 @@ document.addEventListener("click", async ev => {
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.id === "e-sn") { const n = $("#e-num"); n.disabled = t.checked; n.required = !t.checked; if (t.checked) n.value = ""; $("#e-sn-dica").hidden = !t.checked; return; }
+  if (t.id === "e-setor" && $("#e-linha")) { const cur = linhaPorId($("#e-linha").value); $("#e-linha").innerHTML = opcoesLinha(t.value, cur && mesmo(cur.local, t.value) ? cur.id : ""); return; }
   if (t.id === "p-per") { $("#p-diasbox").hidden = t.value !== "x"; if (t.value === "x") $("#p-dias").focus(); }
   else if (t.id === "imp-plano") $("#imp-planobox").hidden = !t.checked;
   else if (t.id === "imp-file" && t.files && t.files[0]) t.files[0].text().then(txt => { $("#imp-txt").value = txt; previaImport(); }).catch(() => { $("#f-erro").textContent = "Não foi possível ler o ficheiro."; });

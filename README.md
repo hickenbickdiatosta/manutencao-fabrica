@@ -38,7 +38,7 @@ Em **Authentication**:
 Em **Project Settings → API** copie o **Project URL** e a chave **anon public** para `config.js`. Estes dois valores são públicos por desenho. **Nunca** use a chave `service_role`.
 
 ### 4b. Ativar o mapa das linhas (aba Mapa)
-No Supabase, **SQL Editor → New query**, cole o conteúdo de `supabase/migracao-mapa.sql` e clique em **Run**. Cria a tabela dos mapas, as regras de acesso e o mapa inicial da linha P1S. Pode ser repetido sem problema.
+No Supabase, **SQL Editor → New query**, cole o conteúdo de `supabase/migracao-mapa.sql` e clique em **Run**. Cria a tabela dos mapas, a lista de locais e de linhas (aba **Locais e linhas**, só para o administrador), a linha de cada equipamento, as regras de acesso e o mapa inicial da linha P1S. Pode ser repetido sem problema.
 
 ### 5. Publicar no GitHub Pages
 No repositório: **Settings → Pages → Source: Deploy from a branch → Branch: main, pasta / (root) → Save**.

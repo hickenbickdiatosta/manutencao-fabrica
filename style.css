@@ -358,3 +358,13 @@ input:disabled{opacity:.55;cursor:not-allowed}
 .mp-st{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .mp-panel .fld{margin-bottom:10px}
 .mp-panel .fld small .pill{margin-left:4px}
+
+/* locais e linhas (aba Locais e linhas) */
+.lc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:900px){.lc-grid{grid-template-columns:minmax(0,1fr)}}
+.lc-linha{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.lc-linha:first-child{border-top:0}
+.lc-ln{min-width:0}.lc-ln b{font-weight:600;overflow-wrap:anywhere}.lc-ln small{display:block;color:var(--muted);font-size:9.6px}
+.lc-linha .linha-acoes{display:flex;flex-wrap:wrap;gap:6px}
+a.btn{text-decoration:none;color:inherit}
+.btn.pri.danger-pri{background:var(--bad);border-color:var(--bad);color:#fff}

@@ -28,7 +28,7 @@ let C = null;                 // contexto da aplicação: sb, equip, perfil, toa
 let linhas = [], atual = lsGet("pm-mapa-linha"), estado = "inicial", erroMsg = "";
 let editing = false, sel = null, view = { x: 20, y: 0, k: 1 }, box = null, drag = null, pend = null;
 let undo = [], redo = [], found = new Set(), dirty = new Set(), saveT = 0, guardado = "", construido = false, porNum = new Map();
-let colLocal = true, criando = false; // colLocal: a tabela já tem a coluna "local"; criando: formulário de nova linha aberto
+let colLocal = true, criando = false, locaisTab = null, meta = new Set(); // locaisTab: lista própria de locais (null = tabela ainda não existe); meta: linhas com nome/local por gravar // colLocal: a tabela já tem a coluna "local"; criando: formulário de nova linha aberto
 
 const L = () => linhas.find(l => l.id === atual) || linhas[0];
 const R = id => L().ramais.find(r => r.id === id);
@@ -65,10 +65,13 @@ async function carregar() {
   } else {
     linhas = r.data.map(l => ({ id: l.id, nome: l.nome, local: String(l.local || ""), ordem: l.ordem || 0, ramais: normRamais(l.ramais) }));
     estado = "ok"; if (!linhas.some(l => l.id === atual) && linhas[0]) atual = linhas[0].id;
+    await carregarLocais();
     sel = null; undo = []; redo = [];
   }
   pintar(); ajustar();
 }
+async function carregarLocais() { const rl = await C.sb.from("locais").select("nome"); locaisTab = rl.error ? null : rl.data.map(x => x.nome); }
+function marcarMeta() { const l = L(); if (l) meta.add(l.id); marcar(); }
 function marcar() {
   const l = L(); if (!l) return;
   dirty.add(l.id); guardado = "A guardar…"; mostrarGuardado();
@@ -78,9 +81,16 @@ async function gravar() {
   const quem = (C.perfil && (C.perfil.nome || C.perfil.email)) || "";
   for (const id of [...dirty]) {
     const l = linhas.find(x => x.id === id); if (!l) { dirty.delete(id); continue; }
-    const campos = { nome: l.nome.trim() || "Linha", ramais: l.ramais, atualizado_em: new Date().toISOString(), atualizado_por: quem };
-    if (colLocal) campos.local = l.local.trim();
-    const r = await C.sb.from("mapas").update(campos).eq("id", id);
+    let r = await C.sb.from("mapas").update({ ramais: l.ramais, atualizado_em: new Date().toISOString(), atualizado_por: quem }).eq("id", id);
+    if (!r.error && meta.has(id)) {
+      // Nome e local da linha: só o administrador, através da função editar_linha.
+      r = await C.sb.rpc("editar_linha", { p_id: id, p_nome: l.nome.trim() || "Linha", p_local: l.local.trim() });
+      if (r.error && (r.error.code === "PGRST202" || r.error.code === "42883")) {
+        const c = { nome: l.nome.trim() || "Linha" }; if (colLocal) c.local = l.local.trim();
+        r = await C.sb.from("mapas").update(c).eq("id", id);
+      }
+      if (!r.error) { meta.delete(id); if (locaisTab && l.local.trim() && !locaisTab.some(x => key(x) === key(l.local))) locaisTab.push(l.local.trim()); }
+    }
     if (r.error) { guardado = "Não foi guardado"; mostrarGuardado(); C.toast(C.msgDb(r.error)); return; }
     dirty.delete(id);
   }
@@ -90,13 +100,14 @@ function mostrarGuardado() { const g = $("#mp-guardado"); if (g) g.textContent =
 // Locais = setores das máquinas em Equipamentos + locais já usados nos mapas (inclui os criados aqui).
 const locais = extra => {
   const s = new Map(); const add = v => { v = String(v || "").trim(); if (v && !s.has(key(v))) s.set(key(v), v); };
-  (C.equip || []).forEach(e => add(e.setor)); linhas.forEach(l => add(l.local)); add(extra);
+  if (locaisTab) locaisTab.forEach(add); else { (C.equip || []).forEach(e => add(e.setor)); linhas.forEach(l => add(l.local)); }
+  add(extra);
   return [...s.values()].sort((a, b) => a.localeCompare(b, "pt", { numeric: true }));
 };
 // Campo do local: lista dos locais existentes + "Novo local…", que mostra uma caixa para escrever.
 const campoLocal = (id, atualL, vazio) => `<select id="${id}"><option value="">${vazio}</option>` +
   locais(atualL).map(x => `<option value="${esc(x)}"${key(x) === key(atualL) ? " selected" : ""}>${esc(x)}</option>`).join("") +
-  `<option value="__novo">+ Novo local…</option></select><input id="${id}-novo" type="text" maxlength="80" placeholder="Nome do novo local, ex.: P2I" autocomplete="off" hidden style="margin-top:6px">`;
+  (admin() ? `<option value="__novo">+ Novo local…</option>` : "") + `</select><input id="${id}-novo" type="text" maxlength="80" placeholder="Nome do novo local, ex.: P2I" autocomplete="off" hidden style="margin-top:6px">`;
 const lerLocal = id => { const s = $("#" + id); if (!s) return ""; if (s.value !== "__novo") return s.value.trim(); const n = $("#" + id + "-novo").value.trim(); return locais().find(x => key(x) === key(n)) || n; };
 function ligarLocal(id, aoMudar) {
   const s = $("#" + id), n = $("#" + id + "-novo"); if (!s) return;
@@ -132,6 +143,7 @@ function formNova(alvo) {
     b.disabled = false;
     if (r.error) { erro(C.msgDb(r.error)); return; }
     linhas.push({ id: r.data.id, nome: r.data.nome, local: String(r.data.local || (colLocal ? "" : local)), ordem: r.data.ordem, ramais: normRamais(r.data.ramais) });
+    await carregarLocais();
     atual = r.data.id; lsSet("pm-mapa-linha", atual); criando = false; sel = null; editing = true; undo = []; redo = [];
     C.toast("Linha criada. Acrescente as máquinas."); pintar(); ajustar();
   };
@@ -150,7 +162,8 @@ function aplicar(de, para) {
   if (!de.length) { C.toast(de === undo ? "Nada para desfazer" : "Nada para refazer"); return; }
   const u = de.pop(), l = linhas.find(x => x.id === u.id); if (!l) return;
   para.push({ id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) });
-  const d = JSON.parse(u.s); l.nome = d.nome; l.local = d.local || ""; l.ramais = d.ramais; atual = l.id;
+  const d = JSON.parse(u.s); if ((d.nome !== l.nome || (d.local || "") !== l.local) && admin()) meta.add(l.id);
+  l.nome = d.nome; l.local = d.local || ""; l.ramais = d.ramais; atual = l.id;
   if (sel && ((sel.t === "m" && !F(sel.id)) || (sel.t === "r" && !R(sel.id)))) sel = null;
   marcar(); pintar();
 }
@@ -285,7 +298,7 @@ function painel() {
   if (sel && sel.t === "r" && R(sel.id) && editing) return pRamal(p, R(sel.id));
   const ms = l.ramais.flatMap(r => r.maquinas), n = ms.length, cont = {};
   ms.forEach(m => { const s = sitDe(m); cont[s] = (cont[s] || 0) + 1; });
-  p.innerHTML = (editing ? `<div class="fld"><label for="mp-lnome">Nome da linha</label><input id="mp-lnome" type="text" maxlength="80" value="${esc(l.nome)}"></div>
+  p.innerHTML = (editing && admin() ? `<div class="fld"><label for="mp-lnome">Nome da linha</label><input id="mp-lnome" type="text" maxlength="80" value="${esc(l.nome)}"></div>
       <div class="fld"><label for="mp-llocal">Local</label>${campoLocal("mp-llocal", l.local, "Sem local")}</div>`
       : `<div class="lab">Resumo da linha</div><h2 class="mp-h">${esc(l.nome)}</h2>${l.local ? `<p>Local: <b>${esc(l.local)}</b></p>` : ""}`) +
     `<p class="muted">${n} ${n === 1 ? "máquina" : "máquinas"} · ${l.ramais.length} ${l.ramais.length === 1 ? "ramal" : "ramais"}</p>` +
@@ -295,10 +308,10 @@ function painel() {
     (editing && admin() ? `<div class="acoes" style="justify-content:flex-start"><button class="btn sm danger" id="mp-apl">Apagar esta linha</button></div>` : "");
   const i = $("#mp-lnome");
   if (i) { i.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; };
-    i.oninput = () => { if (pend) { undo.push(pend); redo = []; pend = null; } l.nome = i.value; marcar(); opcoes(); }; }
+    i.oninput = () => { if (pend) { undo.push(pend); redo = []; pend = null; } l.nome = i.value; marcarMeta(); opcoes(); }; }
   ligarLocal("mp-llocal", () => {
     if (!colLocal) C.toast("Para guardar o local, execute de novo supabase/migracao-mapa.sql no Supabase.");
-    if (pend) { undo.push(pend); redo = []; pend = null; } l.local = lerLocal("mp-llocal"); marcar(); opcoes(); });
+    if (pend) { undo.push(pend); redo = []; pend = null; } l.local = lerLocal("mp-llocal"); marcarMeta(); opcoes(); });
   ["#mp-llocal", "#mp-llocal-novo"].forEach(q => { const el = $(q); if (el) el.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; }; });
   const a = $("#mp-apl"); if (a) a.onclick = () => armar(a, "Clique de novo para apagar", apagarLinha);
 }
@@ -459,11 +472,12 @@ function pintar() {
   const msg = $("#mp-msg"), grid = $("#mp-grid");
   $("#mp-modo").textContent = editing ? "Concluir edição" : "Editar mapa";
   $("#mp-modo").hidden = !pode() || estado !== "ok" || !linhas.length;
+  const nv = $("#mp-nova"); nv.classList.toggle("mp-so-ed", admin()); nv.hidden = !admin();
   let aviso = "";
   if (estado === "a-carregar" || estado === "inicial") aviso = '<div class="estado"><h2>A carregar o mapa…</h2></div>';
   else if (estado === "tabela") aviso = `<div class="estado"><h2>O mapa ainda não está ativado</h2><p>${admin() ? "Falta um passo no Supabase: abra <b>SQL Editor → New query</b>, cole o conteúdo do ficheiro <b>supabase/migracao-mapa.sql</b> do repositório e clique em <b>Run</b>. Depois volte a esta aba." : "O administrador ainda tem de ativar o mapa. Tente mais tarde."}</p><div class="acoes"><button class="btn" id="mp-retry">Verificar de novo</button></div></div>`;
   else if (estado === "erro") aviso = `<div class="aviso bad" role="alert">${esc(erroMsg)} <button class="link" id="mp-retry">Tentar de novo</button></div>`;
-  else if (!linhas.length) aviso = `<div class="estado"><h2>Ainda não há mapas</h2><p>Crie a primeira linha e acrescente as máquinas pela ordem em que o produto passa.</p><div class="acoes"><button class="btn pri" id="mp-primeira">Criar primeira linha</button></div></div>`;
+  else if (!linhas.length) aviso = `<div class="estado"><h2>Ainda não há mapas</h2><p>Crie a primeira linha e acrescente as máquinas pela ordem em que o produto passa.</p>${admin() ? '<div class="acoes"><button class="btn pri" id="mp-primeira">Criar primeira linha</button></div>' : "<p>Peça ao administrador para criar as linhas.</p>"}</div>`;
   if (estado === "ok" && !linhas.length && criando) { msg.innerHTML = '<div class="panel" style="max-width:420px" id="mp-nova-box"></div>'; formNova($("#mp-nova-box")); }
   else msg.innerHTML = aviso;
   const okv = estado === "ok" && linhas.length > 0;
@@ -479,6 +493,7 @@ function indexar() { porNum = new Map(); (C.equip || []).forEach(e => porNum.set
 window.MapaTab = {
   render(ctx) { C = ctx; indexar(); if (estado === "inicial") { construir(); carregar(); return; } pintar(); },
   locais() { return linhas.map(l => String(l.local || "").trim()).filter(Boolean); },
+  abrirLinha(id) { atual = id; lsSet("pm-mapa-linha", id); sel = null; criando = false; },
   entrar() { if (C && !dirty.size && !editing && estado !== "a-carregar") carregar(); }
 };
 })();

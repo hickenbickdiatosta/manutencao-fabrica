@@ -4,6 +4,11 @@
 window.NOVIDADES = [
   {
     data: "2026-12-03",
+    titulo: "Lista de locais e de linhas",
+    texto: "Os locais e as linhas passaram a ter uma lista própria, gerida pelo administrador na nova aba Locais e linhas: criar, mudar o nome (muda também nas máquinas e no Mapa) e apagar. Ao editar um equipamento, escolhe o Local e a Linha a partir dessa lista. A linha aparece na ficha do equipamento."
+  },
+  {
+    data: "2026-12-03",
     titulo: "Locais do Mapa nos equipamentos",
     texto: "Ao criar ou editar um equipamento, o campo Setor (local) passa a sugerir também os locais criados nas linhas da aba Mapa."
   },
