@@ -87,28 +87,43 @@ async function gravar() {
   guardado = "Alterações guardadas"; mostrarGuardado();
 }
 function mostrarGuardado() { const g = $("#mp-guardado"); if (g) g.textContent = editing ? guardado : ""; }
-const locais = extra => { const s = new Set((C.equip || []).map(e => String(e.setor || "").trim()).filter(Boolean)); if (extra && extra.trim()) s.add(extra.trim()); return [...s].sort((a, b) => a.localeCompare(b, "pt", { numeric: true })); };
-const optLocais = (atualL, vazio) => `<option value="">${vazio}</option>` + locais(atualL).map(x => `<option value="${esc(x)}"${x === (atualL || "").trim() ? " selected" : ""}>${esc(x)}</option>`).join("");
+// Locais = setores das máquinas em Equipamentos + locais já usados nos mapas (inclui os criados aqui).
+const locais = extra => {
+  const s = new Map(); const add = v => { v = String(v || "").trim(); if (v && !s.has(key(v))) s.set(key(v), v); };
+  (C.equip || []).forEach(e => add(e.setor)); linhas.forEach(l => add(l.local)); add(extra);
+  return [...s.values()].sort((a, b) => a.localeCompare(b, "pt", { numeric: true }));
+};
+// Campo do local: lista dos locais existentes + "Novo local…", que mostra uma caixa para escrever.
+const campoLocal = (id, atualL, vazio) => `<select id="${id}"><option value="">${vazio}</option>` +
+  locais(atualL).map(x => `<option value="${esc(x)}"${key(x) === key(atualL) ? " selected" : ""}>${esc(x)}</option>`).join("") +
+  `<option value="__novo">+ Novo local…</option></select><input id="${id}-novo" type="text" maxlength="80" placeholder="Nome do novo local, ex.: P2I" autocomplete="off" hidden style="margin-top:6px">`;
+const lerLocal = id => { const s = $("#" + id); if (!s) return ""; if (s.value !== "__novo") return s.value.trim(); const n = $("#" + id + "-novo").value.trim(); return locais().find(x => key(x) === key(n)) || n; };
+function ligarLocal(id, aoMudar) {
+  const s = $("#" + id), n = $("#" + id + "-novo"); if (!s) return;
+  s.onchange = () => { n.hidden = s.value !== "__novo"; if (!n.hidden) n.focus(); else aoMudar(); };
+  n.oninput = aoMudar;
+}
 function abrirNova() { criando = true; editing = true; sel = null; pintar(); const i = $("#mp-nnome"); if (i) i.focus(); }
 function formNova(alvo) {
   const temLocais = locais().length > 0;
   alvo.innerHTML = `<div class="lab">Nova linha</div>
     <form id="mp-fnova" novalidate style="margin-top:10px">
       <div class="fld"><label for="mp-nnome">Nome da linha</label><input id="mp-nnome" type="text" maxlength="80" placeholder="Linha de testos" autocomplete="off"></div>
-      <div class="fld"><label for="mp-nlocal">Local</label>${temLocais ? `<select id="mp-nlocal">${optLocais("", "Escolha o local")}</select>` : `<input id="mp-nlocal" type="text" maxlength="80" placeholder="P1S">`}
-        <small class="muted">${temLocais ? "Os mesmos locais atribuídos às máquinas em Equipamentos (campo Setor)." : "Ainda não há locais atribuídos às máquinas. Escreva o local desta linha."}</small></div>
+      <div class="fld"><label for="mp-nlocal">Local</label>${campoLocal("mp-nlocal", "", "Escolha o local")}
+        <small class="muted">${temLocais ? "Os locais atribuídos às máquinas em Equipamentos (campo Setor) e os já usados nos mapas. Se não estiver na lista, escolha + Novo local…" : "Ainda não há locais. Escolha + Novo local… e escreva o nome."}</small></div>
       ${colLocal ? "" : '<p class="c-warn">Para guardar o local, o administrador tem de executar de novo o ficheiro supabase/migracao-mapa.sql no Supabase.</p>'}
       <div class="erro" id="mp-nerro" role="alert"></div>
       <div class="acoes" style="justify-content:flex-start"><button type="submit" class="btn pri" id="mp-ncriar">Criar linha</button>${linhas.length ? '<button type="button" class="btn" id="mp-ncanc">Cancelar</button>' : ""}</div>
     </form>`;
   const erro = t => { $("#mp-nerro").textContent = t; };
-  $("#mp-nnome").oninput = () => erro(""); $("#mp-nlocal").onchange = $("#mp-nlocal").oninput = () => erro("");
+  $("#mp-nnome").oninput = () => erro(""); ligarLocal("mp-nlocal", () => erro(""));
+  if (!temLocais) { $("#mp-nlocal").value = "__novo"; $("#mp-nlocal-novo").hidden = false; }
   const c = $("#mp-ncanc"); if (c) c.onclick = () => { criando = false; pintar(); };
   $("#mp-fnova").onsubmit = async e => {
     e.preventDefault();
-    const nome = $("#mp-nnome").value.trim(), local = $("#mp-nlocal").value.trim();
+    const nome = $("#mp-nnome").value.trim(), local = lerLocal("mp-nlocal"), novo = $("#mp-nlocal").value === "__novo";
     if (!nome) { erro("Escreva o nome da linha."); $("#mp-nnome").focus(); return; }
-    if (!local) { erro("Escolha o local da linha."); $("#mp-nlocal").focus(); return; }
+    if (!local) { erro(novo ? "Escreva o nome do novo local." : "Escolha o local da linha."); (novo ? $("#mp-nlocal-novo") : $("#mp-nlocal")).focus(); return; }
     if (linhas.some(l => key(l.nome) === key(nome) && key(l.local) === key(local))) { erro("Já existe uma linha com esse nome neste local."); return; }
     const b = $("#mp-ncriar"); b.disabled = true;
     const ordem = linhas.reduce((s, l) => Math.max(s, l.ordem), 0) + 1, campos = { nome, ordem, ramais: [novoRamal("Principal")] };
@@ -271,7 +286,7 @@ function painel() {
   const ms = l.ramais.flatMap(r => r.maquinas), n = ms.length, cont = {};
   ms.forEach(m => { const s = sitDe(m); cont[s] = (cont[s] || 0) + 1; });
   p.innerHTML = (editing ? `<div class="fld"><label for="mp-lnome">Nome da linha</label><input id="mp-lnome" type="text" maxlength="80" value="${esc(l.nome)}"></div>
-      <div class="fld"><label for="mp-llocal">Local</label><select id="mp-llocal">${optLocais(l.local, "Sem local")}</select></div>`
+      <div class="fld"><label for="mp-llocal">Local</label>${campoLocal("mp-llocal", l.local, "Sem local")}</div>`
       : `<div class="lab">Resumo da linha</div><h2 class="mp-h">${esc(l.nome)}</h2>${l.local ? `<p>Local: <b>${esc(l.local)}</b></p>` : ""}`) +
     `<p class="muted">${n} ${n === 1 ? "máquina" : "máquinas"} · ${l.ramais.length} ${l.ramais.length === 1 ? "ramal" : "ramais"}</p>` +
     Object.keys(SIT).map(k => `<div class="mp-bar"><span><i class="mp-sw s-${k}"></i>${SIT[k].t}</span><span class="mp-track"><b style="width:${n ? (cont[k] || 0) / n * 100 : 0}%;background:${k === "nr" ? "var(--line)" : SIT[k].c}"></b></span><em>${cont[k] || 0}</em></div>`).join("") +
@@ -281,8 +296,10 @@ function painel() {
   const i = $("#mp-lnome");
   if (i) { i.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; };
     i.oninput = () => { if (pend) { undo.push(pend); redo = []; pend = null; } l.nome = i.value; marcar(); opcoes(); }; }
-  const lc = $("#mp-llocal");
-  if (lc) lc.onchange = () => { if (!colLocal) { C.toast("Para guardar o local, execute de novo supabase/migracao-mapa.sql no Supabase."); } l.local = lc.value; marcar(); opcoes(); };
+  ligarLocal("mp-llocal", () => {
+    if (!colLocal) C.toast("Para guardar o local, execute de novo supabase/migracao-mapa.sql no Supabase.");
+    if (pend) { undo.push(pend); redo = []; pend = null; } l.local = lerLocal("mp-llocal"); marcar(); opcoes(); });
+  ["#mp-llocal", "#mp-llocal-novo"].forEach(q => { const el = $(q); if (el) el.onfocus = () => { pend = { id: l.id, s: JSON.stringify({ nome: l.nome, local: l.local, ramais: l.ramais }) }; }; });
   const a = $("#mp-apl"); if (a) a.onclick = () => armar(a, "Clique de novo para apagar", apagarLinha);
 }
 function pVer(p, f) {
