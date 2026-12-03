@@ -25,12 +25,14 @@ const novaMaq = () => ({ id: uid("m"), numero: "", nome: "", notas: "" });
 
 /* ---------- estado ---------- */
 let C = null;                 // contexto da aplicação: sb, equip, perfil, toast, msgDb, br, rel
-let linhas = [], atual = lsGet("pm-mapa-linha"), estado = "inicial", erroMsg = "";
+let linhas = [], atual = lsGet("pm-mapa-linha"), localSel = lsGet("pm-mapa-local"), estado = "inicial", erroMsg = ""; // localSel: local escolhido ("__sem" = linhas sem local)
 let editing = false, sel = null, view = { x: 20, y: 0, k: 1 }, box = null, drag = null, pend = null;
 let undo = [], redo = [], found = new Set(), dirty = new Set(), saveT = 0, guardado = "", construido = false, porNum = new Map();
 let colLocal = true, criando = false, locaisTab = null, meta = new Set(); // locaisTab: lista própria de locais (null = tabela ainda não existe); meta: linhas com nome/local por gravar // colLocal: a tabela já tem a coluna "local"; criando: formulário de nova linha aberto
 
-const L = () => linhas.find(l => l.id === atual) || linhas[0];
+const L = () => linhas.find(l => l.id === atual) || null;
+const doLocal = (l, loc) => loc === "__sem" ? !l.local.trim() : !!loc && key(l.local) === key(loc);
+const localDe = l => l.local.trim() || "__sem";
 const R = id => L().ramais.find(r => r.id === id);
 function F(id) { const l = L(); if (!l) return null; for (const r of l.ramais) { const i = r.maquinas.findIndex(m => m.id === id); if (i >= 0) return { m: r.maquinas[i], r, i }; } return null; }
 const eqDe = m => porNum.get(key(m.numero)) || null;
@@ -64,7 +66,8 @@ async function carregar() {
     erroMsg = C.msgDb(r.error);
   } else {
     linhas = r.data.map(l => ({ id: l.id, nome: l.nome, local: String(l.local || ""), ordem: l.ordem || 0, ramais: normRamais(l.ramais) }));
-    estado = "ok"; if (!linhas.some(l => l.id === atual) && linhas[0]) atual = linhas[0].id;
+    estado = "ok";
+    const a = linhas.find(l => l.id === atual); if (a) localSel = localDe(a); else atual = "";
     await carregarLocais();
     sel = null; undo = []; redo = [];
   }
@@ -120,7 +123,7 @@ function formNova(alvo) {
   alvo.innerHTML = `<div class="lab">Nova linha</div>
     <form id="mp-fnova" novalidate style="margin-top:10px">
       <div class="fld"><label for="mp-nnome">Nome da linha</label><input id="mp-nnome" type="text" maxlength="80" placeholder="Linha de testos" autocomplete="off"></div>
-      <div class="fld"><label for="mp-nlocal">Local</label>${campoLocal("mp-nlocal", "", "Escolha o local")}
+      <div class="fld"><label for="mp-nlocal">Local</label>${campoLocal("mp-nlocal", localSel === "__sem" ? "" : localSel, "Escolha o local")}
         <small class="muted">${temLocais ? "Os locais atribuídos às máquinas em Equipamentos (campo Setor) e os já usados nos mapas. Se não estiver na lista, escolha + Novo local…" : "Ainda não há locais. Escolha + Novo local… e escreva o nome."}</small></div>
       ${colLocal ? "" : '<p class="c-warn">Para guardar o local, o administrador tem de executar de novo o ficheiro supabase/migracao-mapa.sql no Supabase.</p>'}
       <div class="erro" id="mp-nerro" role="alert"></div>
@@ -144,7 +147,7 @@ function formNova(alvo) {
     if (r.error) { erro(C.msgDb(r.error)); return; }
     linhas.push({ id: r.data.id, nome: r.data.nome, local: String(r.data.local || (colLocal ? "" : local)), ordem: r.data.ordem, ramais: normRamais(r.data.ramais) });
     await carregarLocais();
-    atual = r.data.id; lsSet("pm-mapa-linha", atual); criando = false; sel = null; editing = true; undo = []; redo = [];
+    atual = r.data.id; localSel = localDe(linhas[linhas.length - 1]); lsSet("pm-mapa-linha", atual); lsSet("pm-mapa-local", localSel); criando = false; sel = null; editing = true; undo = []; redo = [];
     C.toast("Linha criada. Acrescente as máquinas."); pintar(); ajustar();
   };
 }
@@ -152,7 +155,7 @@ async function apagarLinha() {
   const l = L(); if (!l) return;
   const r = await C.sb.from("mapas").delete().eq("id", l.id);
   if (r.error) { C.toast(C.msgDb(r.error)); return; }
-  dirty.delete(l.id); linhas = linhas.filter(x => x.id !== l.id); atual = linhas[0] ? linhas[0].id : ""; sel = null; undo = []; redo = [];
+  dirty.delete(l.id); linhas = linhas.filter(x => x.id !== l.id); atual = ""; lsSet("pm-mapa-linha", ""); sel = null; undo = []; redo = [];
   C.toast("Linha apagada"); pintar(); ajustar();
 }
 
@@ -401,7 +404,8 @@ function apagarRamal(rid) { snap(); removerRamais(new Set([rid]), new Set()); se
 function construir() {
   const v = $("#v-mapa"); if (!v || construido) return; construido = true;
   v.innerHTML = `<div class="tools">
-      <select id="mp-linha" aria-label="Linha de produção"></select>
+      <select id="mp-local" aria-label="Local"></select>
+      <select id="mp-linha" aria-label="Linha"></select>
       <div class="grow"><input id="mp-q" type="search" placeholder="Procurar nº ou nome no mapa" aria-label="Procurar máquina no mapa" autocomplete="off"></div>
       <div class="tools-r"><button class="btn mp-so-ed" id="mp-nova">+ Nova linha</button><button class="btn pri" id="mp-modo">Editar mapa</button></div>
     </div>
@@ -433,15 +437,21 @@ function construir() {
   svg.addEventListener("pointercancel", () => { drag = null; });
   svg.addEventListener("wheel", e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); zoom(Math.exp(-e.deltaY * .01), e); }, { passive: false });
   $("#mp-zi").onclick = () => zoom(1.2); $("#mp-zo").onclick = () => zoom(1 / 1.2); $("#mp-zf").onclick = ajustar;
-  $("#mp-linha").onchange = e => irLinha(e.target.value);
+  $("#mp-local").onchange = e => escolherLocal(e.target.value);
+  $("#mp-linha").onchange = e => { if (e.target.value) irLinha(e.target.value); else escolherLocal(localSel); };
   $("#mp-modo").onclick = () => { editing = !editing; criando = false; if (!editing && sel && sel.t === "r") sel = null; pintar(); };
   $("#mp-nova").onclick = abrirNova;
-  $("#mp-add").onclick = () => { if (sel && sel.t === "m" && F(sel.id)) { const f = F(sel.id); adicionar(f.r.id, f.i + 1); } else if (sel && sel.t === "r" && R(sel.id)) adicionar(sel.id); else adicionar(L().ramais[0].id); };
+  $("#mp-add").onclick = () => { if (sel && sel.t === "m" && F(sel.id)) { const f = F(sel.id); adicionar(f.r.id, f.i + 1); } else if (sel && sel.t === "r" && R(sel.id)) adicionar(sel.id); else if (L()) adicionar(L().ramais[0].id); };
   $("#mp-undo").onclick = () => aplicar(undo, redo); $("#mp-redo").onclick = () => aplicar(redo, undo);
   $("#mp-q").oninput = e => { const q = key(e.target.value); found = new Set(q && L() ? L().ramais.flatMap(r => r.maquinas).filter(m => key(lab(m)).includes(q)).map(m => m.id) : []); desenhar(); };
   $("#mp-q").onkeydown = e => { if (e.key === "Enter" && found.size) { const id = [...found][0]; escolher({ t: "m", id }); centrar(id); } };
   $("#mp-panel").addEventListener("click", e => { const b = e.target.closest("[data-mp-go]"); if (b) { escolher({ t: "m", id: b.dataset.mpGo }); centrar(b.dataset.mpGo); } });
-  $("#mp-msg").addEventListener("click", e => { if (e.target.closest("#mp-retry")) carregar(); if (e.target.closest("#mp-primeira")) abrirNova(); });
+  $("#mp-msg").addEventListener("click", e => {
+    if (e.target.closest("#mp-retry")) carregar();
+    if (e.target.closest("#mp-primeira")) abrirNova();
+    const lo = e.target.closest("[data-mp-local]"); if (lo) escolherLocal(lo.dataset.mpLocal);
+    const li = e.target.closest("[data-mp-linha]"); if (li) irLinha(li.dataset.mpLinha);
+  });
   document.addEventListener("keydown", e => {
     if ($("#v-mapa").hidden || !$("#modal").hidden || !editing) return;
     const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || ""), k = e.key.toLowerCase();
@@ -458,32 +468,64 @@ function zoom(f, e) {
   const k = Math.min(2, Math.max(.4, view.k * f)); f = k / view.k;
   view.x = sx - (sx - view.x) * f; view.y = sy - (sy - view.y) * f; view.k = k; desenhar(); aplicarVista();
 }
-function irLinha(id) { criando = false; atual = id; lsSet("pm-mapa-linha", id); sel = null; found.clear(); const q = $("#mp-q"); if (q) q.value = ""; pintar(); ajustar(); }
+function irLinha(id) {
+  const l = linhas.find(x => x.id === id); if (!l) return;
+  criando = false; atual = id; localSel = localDe(l); lsSet("pm-mapa-linha", id); lsSet("pm-mapa-local", localSel);
+  sel = null; found.clear(); const q = $("#mp-q"); if (q) q.value = ""; pintar(); ajustar();
+}
+// Escolher o local fecha o mapa aberto e mostra as linhas desse local para escolher uma.
+function escolherLocal(v) {
+  localSel = v || ""; atual = ""; lsSet("pm-mapa-local", localSel); lsSet("pm-mapa-linha", "");
+  sel = null; editing = false; criando = false; found.clear(); const q = $("#mp-q"); if (q) q.value = ""; pintar();
+}
+const locaisDoMapa = () => { const s = locais(); return s; };
 function opcoes() {
-  const s = $("#mp-linha"); if (!s) return;
-  const op = l => `<option value="${esc(l.id)}"${l.id === atual ? " selected" : ""}>${esc(l.nome || "Linha")}</option>`;
-  const grupos = new Map(); linhas.forEach(l => { const k = l.local.trim(); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(l); });
-  const ks = [...grupos.keys()].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b, "pt", { numeric: true }));
-  s.innerHTML = ks.length === 1 && ks[0] === "" ? linhas.map(op).join("") : ks.map(k => `<optgroup label="${esc(k ? "Local " + k : "Sem local")}">${grupos.get(k).map(op).join("")}</optgroup>`).join("");
+  const sl = $("#mp-local"), sn = $("#mp-linha"); if (!sl) return;
+  if (L()) localSel = localDe(L());
+  const sem = linhas.some(l => !l.local.trim());
+  sl.innerHTML = `<option value="">Escolha o local</option>` + locaisDoMapa().map(x => `<option value="${esc(x)}"${key(x) === key(localSel) ? " selected" : ""}>${esc(x)}</option>`).join("") +
+    (sem ? `<option value="__sem"${localSel === "__sem" ? " selected" : ""}>Sem local</option>` : "");
+  const ls = linhas.filter(l => doLocal(l, localSel));
+  sn.innerHTML = `<option value="">${ls.length ? "Escolha a linha" : "Sem linhas neste local"}</option>` + ls.map(l => `<option value="${esc(l.id)}"${l.id === atual ? " selected" : ""}>${esc(l.nome || "Linha")}</option>`).join("");
+  sn.hidden = !localSel;
+}
+function escolhaHtml() {
+  const nL = n => n + (n === 1 ? " linha" : " linhas"), nM = n => n + (n === 1 ? " máquina" : " máquinas");
+  if (!localSel) {
+    const ls = locaisDoMapa(), sem = linhas.filter(l => !l.local.trim()).length;
+    if (!ls.length && !sem) return `<div class="estado"><h2>Ainda não há locais nem linhas</h2><p>${admin() ? "Crie a primeira linha e o seu local." : "Peça ao administrador para criar os locais e as linhas."}</p>${admin() ? '<div class="acoes"><button class="btn pri" id="mp-primeira">Criar linha</button></div>' : ""}</div>`;
+    return `<div class="lab mp-escolha-t">1. Escolha o local</div><div class="mp-escolha">` +
+      ls.map(x => { const n = linhas.filter(l => doLocal(l, x)).length; return `<button class="mp-op" data-mp-local="${esc(x)}"><b>${esc(x)}</b><small>${nL(n)}</small></button>`; }).join("") +
+      (sem ? `<button class="mp-op" data-mp-local="__sem"><b>Sem local</b><small>${nL(sem)}</small></button>` : "") + `</div>`;
+  }
+  const ls = linhas.filter(l => doLocal(l, localSel)), nomeLocal = localSel === "__sem" ? "Sem local" : localSel;
+  const topo = `<div class="lab mp-escolha-t">2. Escolha a linha · local ${esc(nomeLocal)} <button class="link" data-mp-local="">Mudar de local</button></div>`;
+  if (!ls.length) return topo + `<div class="estado"><h2>Este local ainda não tem linhas</h2><p>${admin() ? "Crie a primeira linha deste local." : "Peça ao administrador para criar as linhas deste local."}</p>${admin() ? '<div class="acoes"><button class="btn pri" id="mp-primeira">Criar linha neste local</button></div>' : ""}</div>`;
+  return topo + `<div class="mp-escolha">` + ls.map(l => {
+    const ms = l.ramais.flatMap(r => r.maquinas), at = ms.filter(m => sitDe(m) === "atrasada").length;
+    return `<button class="mp-op" data-mp-linha="${esc(l.id)}"><b>${esc(l.nome || "Linha")}</b><small>${nM(ms.length)}${at ? ` · <span class="c-bad">${at} ${at === 1 ? "atrasada" : "atrasadas"}</span>` : ""}</small></button>`;
+  }).join("") + (admin() ? `<button class="mp-op mp-op-nova" id="mp-primeira"><b>+ Nova linha</b><small>neste local</small></button>` : "") + `</div>`;
 }
 function pintar() {
   construir(); const v = $("#v-mapa"); if (!v) return;
   v.classList.toggle("mp-editing", editing);
   const msg = $("#mp-msg"), grid = $("#mp-grid");
   $("#mp-modo").textContent = editing ? "Concluir edição" : "Editar mapa";
-  $("#mp-modo").hidden = !pode() || estado !== "ok" || !linhas.length;
+  const temLinha = estado === "ok" && !!L();
+  if (!temLinha && editing && !criando) editing = false;
+  v.classList.toggle("mp-editing", editing && temLinha);
+  $("#mp-modo").hidden = !pode() || !temLinha;
   const nv = $("#mp-nova"); nv.classList.toggle("mp-so-ed", admin()); nv.hidden = !admin();
   let aviso = "";
   if (estado === "a-carregar" || estado === "inicial") aviso = '<div class="estado"><h2>A carregar o mapa…</h2></div>';
   else if (estado === "tabela") aviso = `<div class="estado"><h2>O mapa ainda não está ativado</h2><p>${admin() ? "Falta um passo no Supabase: abra <b>SQL Editor → New query</b>, cole o conteúdo do ficheiro <b>supabase/migracao-mapa.sql</b> do repositório e clique em <b>Run</b>. Depois volte a esta aba." : "O administrador ainda tem de ativar o mapa. Tente mais tarde."}</p><div class="acoes"><button class="btn" id="mp-retry">Verificar de novo</button></div></div>`;
   else if (estado === "erro") aviso = `<div class="aviso bad" role="alert">${esc(erroMsg)} <button class="link" id="mp-retry">Tentar de novo</button></div>`;
-  else if (!linhas.length) aviso = `<div class="estado"><h2>Ainda não há mapas</h2><p>Crie a primeira linha e acrescente as máquinas pela ordem em que o produto passa.</p>${admin() ? '<div class="acoes"><button class="btn pri" id="mp-primeira">Criar primeira linha</button></div>' : "<p>Peça ao administrador para criar as linhas.</p>"}</div>`;
-  if (estado === "ok" && !linhas.length && criando) { msg.innerHTML = '<div class="panel" style="max-width:420px" id="mp-nova-box"></div>'; formNova($("#mp-nova-box")); }
+  else if (estado === "ok" && !temLinha && !criando) aviso = escolhaHtml();
+  if (estado === "ok" && !temLinha && criando) { msg.innerHTML = '<div class="panel" style="max-width:420px" id="mp-nova-box"></div>'; formNova($("#mp-nova-box")); }
   else msg.innerHTML = aviso;
-  const okv = estado === "ok" && linhas.length > 0;
-  grid.hidden = !okv; $("#mp-linha").hidden = !okv; $("#mp-q").parentElement.hidden = !okv;
-  if (!okv) { v.classList.remove("mp-editing"); return; }
-  opcoes();
+  $("#mp-local").hidden = estado !== "ok"; if (estado === "ok") opcoes(); else $("#mp-linha").hidden = true;
+  grid.hidden = !temLinha; $("#mp-q").parentElement.hidden = !temLinha;
+  if (!temLinha) { v.classList.remove("mp-editing"); return; }
   const loc = key(L().local), eqs = (C.equip || []).slice().sort((a, b) => (key(b.setor) === loc) - (key(a.setor) === loc));
   $("#mp-dl-eq").innerHTML = eqs.map(e => `<option value="${esc(e.numero)}">${esc(e.nome)}${e.setor ? " · " + esc(e.setor) : ""}</option>`).join("");
   desenhar(); aplicarVista(); painel(); mostrarGuardado();
@@ -493,7 +535,7 @@ function indexar() { porNum = new Map(); (C.equip || []).forEach(e => porNum.set
 window.MapaTab = {
   render(ctx) { C = ctx; indexar(); if (estado === "inicial") { construir(); carregar(); return; } pintar(); },
   locais() { return linhas.map(l => String(l.local || "").trim()).filter(Boolean); },
-  abrirLinha(id) { atual = id; lsSet("pm-mapa-linha", id); sel = null; criando = false; },
+  abrirLinha(id) { atual = id; lsSet("pm-mapa-linha", id); const l = linhas.find(x => x.id === id); if (l) { localSel = localDe(l); lsSet("pm-mapa-local", localSel); } sel = null; criando = false; },
   entrar() { if (C && !dirty.size && !editing && estado !== "a-carregar") carregar(); }
 };
 })();
