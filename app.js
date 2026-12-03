@@ -34,6 +34,7 @@ let carregando = true, authView = "login", authMsg = null, reenviarEmail = "", e
 let equip = [], linhas = [], execs = [], execTotal = 0, ex30 = 0, usuarios = [], pendentes = 0;
 let novidadesChecadas = false;
 let colMarca = true;
+let locaisMapa = []; // locais usados nas linhas da aba Mapa (podem ainda não ter equipamentos)
 let equipa = [], colResp = true; // membros aprovados (para atribuir tarefas) e se a base de dados já tem a coluna responsavel_id
 const nomeResp = id => { const m = equipa.find(x => x.id === id); return m ? m.nome : ""; };
 const semNum = n => /^S\/N-/i.test(n || "");
@@ -143,6 +144,7 @@ async function carregarDados() {
     equip = eq; dadosOk = true; erroGlobal = "";
     const r = await sb.from("execucoes").select("id", { count: "exact", head: true }).gte("data", somar(hoje(), -30));
     ex30 = r.count || 0;
+    carregarLocaisMapa();
   } catch (e) { erroGlobal = msgDb(e); }
   calcular(); render();
 }
@@ -529,6 +531,17 @@ function descFiltro() {
   if (filtro.status) p.push("situação " + ST[filtro.status].t.toLowerCase());
   return p.length ? p.join(", ") : "todos os equipamentos";
 }
+async function carregarLocaisMapa() {
+  // Sem a tabela dos mapas (ou sem a coluna local) fica simplesmente sem sugestões extra.
+  try { const r = await sb.from("mapas").select("local"); if (!r.error && r.data) locaisMapa = r.data.map(x => String(x.local || "").trim()).filter(Boolean); } catch (e) {}
+}
+// Setores sugeridos ao criar ou editar um equipamento: os já usados nas máquinas e os locais das linhas do Mapa.
+function setoresSugeridos() {
+  const m = new Map(), add = v => { v = String(v || "").trim(); if (v && !m.has(norm(v))) m.set(norm(v), v); };
+  equip.forEach(e => add(e.setor)); locaisMapa.forEach(add);
+  if (window.MapaTab && window.MapaTab.locais) window.MapaTab.locais().forEach(add);
+  return [...m.values()].sort((a, b) => a.localeCompare(b, "pt", { numeric: true }));
+}
 function setores() {
   const m = {}; let sem = false;
   equip.forEach(e => { if (e.setor) m[e.setor] = 1; else sem = true; });
@@ -653,10 +666,10 @@ function modalRegisto(eqId, planoId, volta) {
   $("#r-obs").focus();
 }
 function modalEquip(id) {
-  const e = id ? equipPorId(id) : null, s = setores();
+  const e = id ? equipPorId(id) : null;
   abrir('<header class="mh"><h2 id="m-titulo">' + (e ? "Editar equipamento" : "Novo equipamento") + '</h2></header><form id="f-equip" data-id="' + esc(id || "") + '" autocomplete="off">' +
     '<div class="row2"><div class="fld"><label for="e-num">Número (TAG)</label><input id="e-num" type="text" required maxlength="60" value="' + esc(e ? e.numero : "") + '"' + (e && !semNum(e.numero) ? " readonly" : " autofocus") + ">" + (e ? (semNum(e.numero) ? '<div class="dica dica-sn">Ainda não tem número. Escreva o número real e guarde para tirar o destaque.</div>' : '<div class="dica">O número identifica o equipamento e não pode ser alterado.</div>') : '<label class="chk"><input type="checkbox" id="e-sn"> Este equipamento não tem número</label><div class="dica" id="e-sn-dica" hidden>Será registado como <b>' + esc(proximoSN()) + '</b> e ficará destacado até lhe atribuir o número real.</div>') + "</div>" +
-    '<div class="fld"><label for="e-setor">Setor</label><input id="e-setor" type="text" maxlength="80" list="dl-setor" value="' + esc(e ? e.setor || "" : "") + '"><datalist id="dl-setor">' + s.lista.map(x => '<option value="' + esc(x) + '">').join("") + "</datalist></div></div>" +
+    '<div class="fld"><label for="e-setor">Setor (local)</label><input id="e-setor" type="text" maxlength="80" list="dl-setor" value="' + esc(e ? e.setor || "" : "") + '"><datalist id="dl-setor">' + setoresSugeridos().map(x => '<option value="' + esc(x) + '">').join("") + "</datalist></div></div>" +
     '<div class="fld"><label for="e-nome">Nome do equipamento</label><input id="e-nome" type="text" required maxlength="200" value="' + esc(e ? e.nome : "") + '"></div>' +
     (colMarca ? '<div class="fld"><label for="e-marca">Marca (opcional)</label><input id="e-marca" type="text" maxlength="80" value="' + esc(e ? e.marca || "" : "") + '" placeholder="Ex.: Siemens"></div>' : "") +
     (e ? "" : "<h3>Primeiro plano de manutenção</h3>" + planoCampos(null, false)) + acoesForm("Guardar") + "</form>", { tipo: "equip", origem: e ? { tipo: "detalhe", id } : null });

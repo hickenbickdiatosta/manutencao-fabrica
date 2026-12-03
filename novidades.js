@@ -4,6 +4,11 @@
 window.NOVIDADES = [
   {
     data: "2026-12-03",
+    titulo: "Locais do Mapa nos equipamentos",
+    texto: "Ao criar ou editar um equipamento, o campo Setor (local) passa a sugerir também os locais criados nas linhas da aba Mapa."
+  },
+  {
+    data: "2026-12-03",
     titulo: "Nova aba Mapa",
     texto: "A aba Mapa mostra cada linha de produção com as máquinas pela ordem do fluxo, os ramais e onde voltam a juntar-se. A cor de cada ponto é a situação de manutenção do equipamento com esse número. Clique numa máquina para ver a manutenção ou abrir o equipamento. Cada linha tem um nome e um local, escolhido entre os locais (setores) já atribuídos às máquinas, e a lista de linhas aparece agrupada por local. Em Editar mapa pode acrescentar, mudar e apagar máquinas, ramais e linhas, sem escrever código."
   },

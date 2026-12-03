@@ -478,6 +478,7 @@ function indexar() { porNum = new Map(); (C.equip || []).forEach(e => porNum.set
 
 window.MapaTab = {
   render(ctx) { C = ctx; indexar(); if (estado === "inicial") { construir(); carregar(); return; } pintar(); },
+  locais() { return linhas.map(l => String(l.local || "").trim()).filter(Boolean); },
   entrar() { if (C && !dirty.size && !editing && estado !== "a-carregar") carregar(); }
 };
 })();
