@@ -299,3 +299,62 @@ input:disabled{opacity:.55;cursor:not-allowed}
 .fs-lista input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--brand)}
 .fs-nada{padding:20px;text-align:center;margin:0}
 @media (max-width:480px){.fs-t{flex-wrap:wrap;padding-left:30px}}
+
+/* mapa das linhas (aba Mapa, mapa.js) */
+.mp-so-ed{display:none!important}
+.mp-editing .tools.mp-so-ed{display:flex!important}.mp-editing .btn.mp-so-ed{display:inline-flex!important}
+.mp-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
+@media (max-width:900px){.mp-grid{grid-template-columns:minmax(0,1fr)}}
+@media (min-width:901px){.mp-panel{position:sticky;top:76px}}
+.mp-stage{position:relative;min-height:380px;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#mp-svg{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab}
+#mp-svg:active{cursor:grabbing}
+.mp-leg{position:absolute;top:10px;right:10px;display:flex;flex-wrap:wrap;gap:4px 12px;max-width:calc(100% - 20px);padding:6px 10px;background:var(--surface);border:1px solid var(--line);border-radius:6px;font-size:9.6px;color:var(--muted)}
+.mp-leg span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.mp-sw{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+.mp-sw.s-atrasada{background:var(--bad)}.mp-sw.s-vencer{background:var(--warn)}.mp-sw.s-ok{background:var(--ok)}.mp-sw.s-nr{background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--muted)}
+.mp-zoom{position:absolute;right:10px;bottom:10px;display:flex;gap:6px}
+.mp-zoom .btn{min-width:34px}
+.mp-seg{stroke:var(--brand);stroke-width:3.5;stroke-linecap:round}
+.mp-seg.on{stroke-width:6}
+.mp-tail{stroke:var(--brand);stroke-width:3.5;fill:none}
+.mp-conn{fill:none;stroke:var(--brand);stroke-width:2}
+.mp-conn.on{stroke-width:3.5}
+#v-mapa .dim{opacity:.22}
+.mp-hit{fill:transparent}
+.mp-stn,.mp-add,.mp-rn,.mp-cont.go{cursor:pointer}
+.mp-tick{stroke:var(--line);stroke-width:1.5}
+.mp-box{fill:var(--surface);stroke:var(--line);stroke-width:1}
+.mp-stn:hover .mp-box{stroke:var(--muted)}
+.mp-stn.s-atrasada .mp-box{stroke:var(--bad)}
+.mp-stn.sel .mp-box{stroke:var(--accent);stroke-width:2}
+.mp-stn.found .mp-box{fill:var(--brand-soft);stroke:var(--brand)}
+.mp-badge{fill:var(--surface-2)}
+.mp-bt{font:500 10.4px var(--f-mono);fill:var(--ink)}
+.mp-lb{font:400 12px var(--f-body);fill:var(--ink)}
+.mp-suf{font-weight:600;fill:var(--bad)}.s-vencer .mp-suf{fill:var(--warn)}
+.mp-dot{stroke:var(--surface);stroke-width:2.5}
+.mp-stn.s-nr .mp-dot{stroke:var(--muted);stroke-width:1.5}
+.mp-stn.sel .mp-dot{stroke:var(--accent);stroke-width:2.5}
+.mp-add circle{fill:var(--surface);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 2}
+.mp-abox{fill:transparent;stroke:var(--muted);stroke-dasharray:4 3}
+.mp-add text{font:500 10.4px var(--f-body);fill:var(--muted)}
+.mp-add:hover text{fill:var(--ink)}.mp-add:hover .mp-abox{stroke:var(--ink)}
+.mp-rn{font:600 9.6px var(--f-body);fill:var(--muted)}
+.mp-rn:hover,.mp-rn.on{fill:var(--accent)}
+.mp-cont text{font:600 10.4px var(--f-body);fill:var(--ink)}
+.mp-cont.go text{fill:var(--accent);text-decoration:underline}
+.mp-h{margin:4px 0 8px}
+.mp-panel h3{margin:16px 0 4px}
+.mp-panel p{margin:6px 0}
+.mp-bar{display:grid;grid-template-columns:104px minmax(0,1fr) 24px;gap:8px;align-items:center;font-size:10.4px;margin:6px 0}
+.mp-bar span:first-child{display:flex;align-items:center;gap:6px}
+.mp-track{height:6px;background:var(--surface-2);border-radius:3px;overflow:hidden}
+.mp-track b{display:block;height:100%}
+.mp-bar em{font-style:normal;text-align:right;font-family:var(--f-mono)}
+.mp-dica{color:var(--muted);font-size:10.4px;border-top:1px solid var(--line);margin-top:14px!important;padding-top:10px}
+.mp-lst{list-style:none;margin:0;padding:0}.mp-lst li{padding:4px 0;border-top:1px solid var(--line)}.mp-lst li:first-child{border-top:0}
+.mp-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mp-st{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.mp-panel .fld{margin-bottom:10px}
+.mp-panel .fld small .pill{margin-left:4px}

@@ -46,7 +46,7 @@ function atualizarAvisoSN() {
 const respCampo = p => colResp ? { responsavel_id: p.responsavel_id || null } : {};
 let modal = {}, ocupado = false, ultimoFoco = null, toastT = 0, setoresKey = "", execCarregando = false;
 const filtro = { q: "", setor: "", status: "", limite: 100 };
-const ABAS = ["painel", "equipamentos", "execucoes", "utilizadores"];
+const ABAS = ["painel", "equipamentos", "mapa", "execucoes", "utilizadores"];
 
 /* ====================== tema claro / escuro ====================== */
 const SVG_SOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
@@ -337,15 +337,16 @@ function renderApp() {
   const box = $("#estado");
   const semDados = !dadosOk || (!equip.length && aba !== "utilizadores");
   if (semDados) {
-    ["painel", "equip", "exec", "users"].forEach(v => { $("#v-" + v).hidden = true; });
+    ["painel", "equip", "mapa", "exec", "users"].forEach(v => { $("#v-" + v).hidden = true; });
     box.hidden = false;
     box.innerHTML = !dadosOk ? "<h2>A carregar equipamentos…</h2><p>A obter os dados da fábrica.</p>" :
       '<h2>Nenhum equipamento registado</h2><p>Importe a lista com número e nome de cada equipamento, ou adicione um por vez. Depois defina os planos de manutenção.</p><div class="acoes"><button class="btn pri" data-act="importar">Importar lista</button><button class="btn" data-act="novo-eq">Adicionar equipamento</button></div>';
   } else {
     box.hidden = true;
     $("#v-painel").hidden = aba !== "painel"; $("#v-equip").hidden = aba !== "equipamentos";
-    $("#v-exec").hidden = aba !== "execucoes"; $("#v-users").hidden = aba !== "utilizadores";
+    $("#v-exec").hidden = aba !== "execucoes"; $("#v-users").hidden = aba !== "utilizadores"; $("#v-mapa").hidden = aba !== "mapa";
     if (aba === "painel") renderPainel(); else if (aba === "equipamentos") renderEquip();
+    else if (aba === "mapa") { if (window.MapaTab) window.MapaTab.render({ sb, equip, perfil, toast, msgDb, br, rel }); }
     else if (aba === "execucoes") renderExec(); else renderUsers();
   }
   if (modal.tipo === "detalhe") renderDetalhe();
@@ -355,6 +356,7 @@ function aoMudarRota() {
   const a = rota();
   render();
   if (a === "execucoes") carregarExec();
+  if (a === "mapa" && window.MapaTab) window.MapaTab.entrar();
   if (a === "utilizadores" && perfil.is_admin) carregarUsuarios();
 }
 

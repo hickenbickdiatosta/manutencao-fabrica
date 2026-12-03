@@ -23,6 +23,7 @@
       <nav class="tabs" aria-label="Secções">
         <a href="#painel" data-tab="painel">Painel</a>
         <a href="#equipamentos" data-tab="equipamentos">Equipamentos <span class="cnt" id="cnt-eq"></span></a>
+        <a href="#mapa" data-tab="mapa">Mapa</a>
         <a href="#execucoes" data-tab="execucoes">Execuções</a>
         <a href="#utilizadores" data-tab="utilizadores" id="tab-users" hidden>Utilizadores <span class="badge" id="badge-pend" hidden></span></a>
       </nav>
@@ -70,6 +71,8 @@
       </table><div id="mais-eq"></div></div>
     </section>
 
+    <section id="v-mapa" hidden aria-label="Mapa das linhas"></section>
+
     <section id="v-exec" hidden aria-label="Execuções">
       <div class="tools">
         <div class="infol grow" id="info-exec" style="margin:0"></div>
@@ -103,6 +106,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="novidades.js"></script>
+<script src="mapa.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
